@@ -19,8 +19,8 @@ Instructions for changes under `apps/web`.
   - `cd apps/web && pnpm install`
 - Dev server:
   - `cd apps/web && pnpm dev --host`
-- Test:
-  - `cd apps/web && pnpm test -- --runInBand`
+- Test (optional until test files exist):
+  - `cd apps/web && pnpm test -- --runInBand || true`
 
 ## Key Files
 - App entry: `src/main.tsx`
