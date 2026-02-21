@@ -1,0 +1,27 @@
+# OS
+.DS_Store
+
+# Env
+.env
+
+# Go
+**/bin/
+**/dist/
+**/.cache/
+**/coverage.out
+
+# Node
+**/node_modules/
+**/dist/
+**/.vite/
+
+# Python
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+
+# Docker
+.tmp/
+
+# Generated runtime
+apps/jobs/.cache/

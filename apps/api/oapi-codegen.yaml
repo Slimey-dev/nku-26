@@ -1,0 +1,6 @@
+package: gen
+generate:
+  models: true
+  chi-server: true
+  embedded-spec: true
+output: gen/server.gen.go

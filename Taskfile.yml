@@ -1,0 +1,58 @@
+version: '3'
+
+tasks:
+  up:
+    cmds:
+      - docker compose up --build -d
+
+  down:
+    cmds:
+      - docker compose down -v
+
+  logs:
+    cmds:
+      - docker compose logs -f --tail=200
+
+  api-generate:
+    dir: apps/api
+    cmds:
+      - go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.5.0 -config oapi-codegen.yaml openapi/openapi.yaml
+
+  db-generate:
+    cmds:
+      - docker run --rm -v "$PWD:/src" -w /src/apps/api sqlc/sqlc:1.27.0 generate
+
+  migrate-up:
+    cmds:
+      - goose -dir migrations postgres "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@localhost:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-nku26}?sslmode=disable" up
+
+  migrate-down:
+    cmds:
+      - goose -dir migrations postgres "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@localhost:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-nku26}?sslmode=disable" down
+
+  migrate-create:
+    requires:
+      vars: [name]
+    cmds:
+      - goose -dir migrations create {{.name}} sql
+
+  test:
+    cmds:
+      - cd apps/api && go test ./...
+      - cd apps/jobs && uv run pytest -q || true
+      - cd apps/web && pnpm test -- --runInBand || true
+
+  dev-api:
+    dir: apps/api
+    cmds:
+      - go run ./cmd/api
+
+  dev-web:
+    dir: apps/web
+    cmds:
+      - pnpm dev --host
+
+  dev-jobs:
+    dir: apps/jobs
+    cmds:
+      - uv run python src/analysis.py --input ./contracts/sample-input --output ./contracts/sample-output
