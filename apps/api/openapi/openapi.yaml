@@ -9,28 +9,28 @@ paths:
     get:
       operationId: getHealthz
       responses:
-        '200':
+        "200":
           description: ok
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HealthResponse'
+                $ref: "#/components/schemas/HealthResponse"
   /readyz:
     get:
       operationId: getReadyz
       responses:
-        '200':
+        "200":
           description: ready
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ReadyResponse'
-        '503':
+                $ref: "#/components/schemas/ReadyResponse"
+        "503":
           description: not ready
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ReadyResponse'
+                $ref: "#/components/schemas/ReadyResponse"
   /v1/sessions:
     get:
       operationId: getV1Sessions
@@ -46,12 +46,12 @@ paths:
             type: integer
             default: 0
       responses:
-        '200':
+        "200":
           description: session list
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SessionListResponse'
+                $ref: "#/components/schemas/SessionListResponse"
   /v1/sessions/{sessionNumber}/summary:
     get:
       operationId: getV1SessionsSessionNumberSummary
@@ -73,13 +73,13 @@ paths:
           schema:
             type: integer
       responses:
-        '200':
+        "200":
           description: summary
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SummaryResponse'
-        '404':
+                $ref: "#/components/schemas/SummaryResponse"
+        "404":
           description: missing
   /v1/sessions/{sessionNumber}/days:
     get:
@@ -91,13 +91,13 @@ paths:
           schema:
             type: integer
       responses:
-        '200':
+        "200":
           description: session days
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SessionDaysResponse'
-        '404':
+                $ref: "#/components/schemas/SessionDaysResponse"
+        "404":
           description: missing
   /v1/sessions/{sessionNumber}/votes:
     get:
@@ -109,13 +109,13 @@ paths:
           schema:
             type: integer
       responses:
-        '200':
+        "200":
           description: votes in session
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VoteListResponse'
-        '404':
+                $ref: "#/components/schemas/VoteListResponse"
+        "404":
           description: missing
   /v1/sessions/{sessionNumber}/fact-checks:
     get:
@@ -137,12 +137,12 @@ paths:
             type: integer
             default: 0
       responses:
-        '200':
+        "200":
           description: fact checks for session
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/FactCheckListResponse'
+                $ref: "#/components/schemas/FactCheckListResponse"
   /v1/votes/{voteId}:
     get:
       operationId: getV1VotesVoteId
@@ -154,13 +154,13 @@ paths:
             type: integer
             format: int64
       responses:
-        '200':
+        "200":
           description: vote detail
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VoteDetailResponse'
-        '404':
+                $ref: "#/components/schemas/VoteDetailResponse"
+        "404":
           description: missing
   /v1/members:
     get:
@@ -181,12 +181,12 @@ paths:
             type: integer
             default: 0
       responses:
-        '200':
+        "200":
           description: member list
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MemberListResponse'
+                $ref: "#/components/schemas/MemberListResponse"
   /v1/members/{memberId}:
     get:
       operationId: getV1MembersMemberId
@@ -198,13 +198,13 @@ paths:
             type: integer
             format: int64
       responses:
-        '200':
+        "200":
           description: member detail
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MemberDetailResponse'
-        '404':
+                $ref: "#/components/schemas/MemberDetailResponse"
+        "404":
           description: missing
   /v1/ingest/sessions/{sessionNumber}:
     post:
@@ -220,14 +220,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CreateIngestRequest'
+              $ref: "#/components/schemas/CreateIngestRequest"
       responses:
-        '202':
+        "202":
           description: accepted
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CreateIngestResponse'
+                $ref: "#/components/schemas/CreateIngestResponse"
   /v1/ingest/runs/{ingestRunId}:
     get:
       operationId: getV1IngestRunsIngestRunId
@@ -238,13 +238,13 @@ paths:
           schema:
             type: string
       responses:
-        '200':
+        "200":
           description: ingest run
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/IngestRunResponse'
-        '404':
+                $ref: "#/components/schemas/IngestRunResponse"
+        "404":
           description: missing
   /v1/fact-check:
     post:
@@ -254,14 +254,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CreateFactCheckRequest'
+              $ref: "#/components/schemas/CreateFactCheckRequest"
       responses:
-        '202':
+        "202":
           description: accepted
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CreateFactCheckResponse'
+                $ref: "#/components/schemas/CreateFactCheckResponse"
 components:
   schemas:
     HealthResponse:
@@ -287,7 +287,7 @@ components:
         sessions:
           type: array
           items:
-            $ref: '#/components/schemas/SessionItem'
+            $ref: "#/components/schemas/SessionItem"
     SessionItem:
       type: object
       required: [term_number, session_number, source_url]
@@ -316,7 +316,7 @@ components:
         days:
           type: array
           items:
-            $ref: '#/components/schemas/SessionDay'
+            $ref: "#/components/schemas/SessionDay"
     SessionDay:
       type: object
       required: [day_order, day_date, source_url]
@@ -335,7 +335,7 @@ components:
         votes:
           type: array
           items:
-            $ref: '#/components/schemas/VoteItem'
+            $ref: "#/components/schemas/VoteItem"
     VoteItem:
       type: object
       required: [id, vote_number, title, result_label, result_passed]
@@ -369,7 +369,16 @@ components:
           nullable: true
     VoteDetailResponse:
       type: object
-      required: [id, vote_number, title, result_label, result_passed, party_breakdown, ballots]
+      required:
+        [
+          id,
+          vote_number,
+          title,
+          result_label,
+          result_passed,
+          party_breakdown,
+          ballots,
+        ]
       properties:
         id:
           type: integer
@@ -413,11 +422,11 @@ components:
         party_breakdown:
           type: array
           items:
-            $ref: '#/components/schemas/PartyVoteBreakdown'
+            $ref: "#/components/schemas/PartyVoteBreakdown"
         ballots:
           type: array
           items:
-            $ref: '#/components/schemas/BallotItem'
+            $ref: "#/components/schemas/BallotItem"
     PartyVoteBreakdown:
       type: object
       required: [party, ballot_code, count]
@@ -451,7 +460,7 @@ components:
         members:
           type: array
           items:
-            $ref: '#/components/schemas/MemberItem'
+            $ref: "#/components/schemas/MemberItem"
     MemberItem:
       type: object
       required: [id, psp_person_id, full_name, profile_url]
@@ -509,7 +518,7 @@ components:
         affiliations:
           type: array
           items:
-            $ref: '#/components/schemas/AffiliationItem'
+            $ref: "#/components/schemas/AffiliationItem"
     AffiliationItem:
       type: object
       required: [affiliation_type, affiliation_name]
@@ -533,7 +542,7 @@ components:
         fact_checks:
           type: array
           items:
-            $ref: '#/components/schemas/FactCheckItem'
+            $ref: "#/components/schemas/FactCheckItem"
     FactCheckItem:
       type: object
       required: [id, claim_text, verdict, explanation, model, created_at]
@@ -552,7 +561,7 @@ components:
           type: string
         verdict:
           type: string
-          enum: ['true', 'false', misleading, unverifiable]
+          enum: ["true", "false", misleading, unverifiable]
         explanation:
           type: string
         sources:
@@ -625,7 +634,16 @@ components:
     IngestRunResponse:
       type: object
       required:
-        [ingest_run_id, target_term, target_session_number, status, source_root_url, parser_version, pages_total, pages_failed]
+        [
+          ingest_run_id,
+          target_term,
+          target_session_number,
+          status,
+          source_root_url,
+          parser_version,
+          pages_total,
+          pages_failed,
+        ]
       properties:
         ingest_run_id:
           type: string

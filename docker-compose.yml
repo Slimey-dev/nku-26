@@ -58,7 +58,8 @@ services:
     build:
       context: ./apps/jobs
       dockerfile: Dockerfile
-    command: ["python", "/app/src/analysis.py", "--input", "/work", "--output", "/out"]
+    command:
+      ["python", "/app/src/analysis.py", "--input", "/work", "--output", "/out"]
     volumes:
       - ./apps/jobs/contracts/sample-input:/work
       - ./apps/jobs/contracts/sample-output:/out

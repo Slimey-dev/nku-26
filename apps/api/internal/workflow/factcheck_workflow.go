@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	FactCheckTaskQueue         = "factcheck-task-queue"
-	FactCheckWorkflowIDKey     = "factcheck-"
-	RunFactCheckActivityName   = "run-factcheck-activity"
+	FactCheckTaskQueue       = "factcheck-task-queue"
+	FactCheckWorkflowIDKey   = "factcheck-"
+	RunFactCheckActivityName = "run-factcheck-activity"
 )
 
 type FactCheckWorkflowInput struct {

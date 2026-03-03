@@ -149,4 +149,3 @@ func (s *Scraper) FetchDocument(url string) (*goquery.Document, error) {
 func strPtr(s string) *string { return &s }
 
 func int32Ptr(i int32) *int32 { return &i }
-

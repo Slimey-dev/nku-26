@@ -13,14 +13,14 @@ import (
 )
 
 const (
-	SummaryTaskQueue         = "summary-task-queue"
-	SummaryWorkflowIDKey     = "summary-session-"
-	RunSummaryActivityName   = "run-summary-activity"
+	SummaryTaskQueue       = "summary-task-queue"
+	SummaryWorkflowIDKey   = "summary-session-"
+	RunSummaryActivityName = "run-summary-activity"
 )
 
 type SummaryWorkflowInput struct {
-	TermNumber    int `json:"term_number"`
-	SessionNumber int `json:"session_number"`
+	TermNumber    int    `json:"term_number"`
+	SessionNumber int    `json:"session_number"`
 	RunID         string `json:"run_id"`
 }
 
