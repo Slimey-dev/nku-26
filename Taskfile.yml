@@ -4,6 +4,21 @@ tasks:
   up:
     cmds:
       - docker compose up --build -d
+      - |
+        sh -c '
+          for i in $(seq 1 120); do
+            if curl -sf http://localhost:8080/readyz >/dev/null 2>&1; then
+              echo "API ready"
+              exit 0
+            fi
+            if ! docker compose ps --services --filter status=running | grep -q "^api$"; then
+              docker compose up -d api >/dev/null 2>&1 || true
+            fi
+            sleep 2
+          done
+          echo "API did not become ready in time"
+          exit 1
+        '
 
   down:
     cmds:
@@ -24,10 +39,34 @@ tasks:
 
   migrate-up:
     cmds:
+      - docker compose up -d postgres
+      - |
+        sh -c '
+          for i in $(seq 1 60); do
+            if docker compose exec -T postgres pg_isready -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-nku26}" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Postgres did not become ready in time"
+          exit 1
+        '
       - goose -dir migrations postgres "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@localhost:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-nku26}?sslmode=disable" up
 
   migrate-down:
     cmds:
+      - docker compose up -d postgres
+      - |
+        sh -c '
+          for i in $(seq 1 60); do
+            if docker compose exec -T postgres pg_isready -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-nku26}" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Postgres did not become ready in time"
+          exit 1
+        '
       - goose -dir migrations postgres "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@localhost:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-nku26}?sslmode=disable" down
 
   migrate-create:

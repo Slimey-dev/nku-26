@@ -59,6 +59,9 @@ Use either `make` or `task` (both expose the same workflows).
 - `GET /readyz`
 - `POST /v1/jobs/analysis`
 - `GET /v1/jobs/{jobId}`
+- `POST /v1/ingest/sessions/{sessionNumber}`
+- `GET /v1/ingest/runs/{ingestRunId}`
+- `GET /v1/sessions/{sessionNumber}/summary?type=session|day|agenda|speaker|vote_overview&version=<n>`
 
 OpenAPI source: `apps/api/openapi/openapi.yaml`
 

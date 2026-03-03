@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN pip install --no-cache-dir uv
-RUN uv pip install --system pandas polars duckdb pyarrow
+RUN uv pip install --system pandas polars duckdb pyarrow requests beautifulsoup4
 
 COPY src /app/src
 

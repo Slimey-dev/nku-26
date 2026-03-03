@@ -11,9 +11,8 @@ import (
 	"github.com/jakubdolezal/nku-26/internal/config"
 	"github.com/jakubdolezal/nku-26/internal/db"
 	"github.com/jakubdolezal/nku-26/internal/httpapi"
-	"github.com/jakubdolezal/nku-26/internal/observability"
-	"github.com/jakubdolezal/nku-26/internal/queue"
 	"github.com/jakubdolezal/nku-26/internal/workflow"
+	"go.temporal.io/sdk/client"
 )
 
 func main() {
@@ -22,31 +21,24 @@ func main() {
 
 	cfg := config.FromEnv()
 
-	shutdownTrace, err := observability.Init(ctx, cfg)
-	if err != nil {
-		log.Fatalf("otel init: %v", err)
-	}
-	defer shutdownTrace()
-
 	dbStore, err := db.New(ctx, cfg)
 	if err != nil {
 		log.Fatalf("db connect: %v", err)
 	}
 	defer dbStore.Close()
 
-	natsConn, js, err := queue.New(ctx, cfg)
-	if err != nil {
-		log.Fatalf("nats connect: %v", err)
-	}
-	defer natsConn.Close()
-
-	temporalClient, err := workflow.NewClient(cfg)
+	temporalClient, err := connectTemporalWithRetry(ctx, cfg)
 	if err != nil {
 		log.Fatalf("temporal connect: %v", err)
 	}
 	defer temporalClient.Close()
+	temporalWorker := workflow.NewWorker(temporalClient, dbStore.Queries, cfg)
+	if err := temporalWorker.Start(); err != nil {
+		log.Fatalf("temporal worker start: %v", err)
+	}
+	defer temporalWorker.Stop()
 
-	h := httpapi.New(cfg, dbStore.Pool, dbStore.Queries, js, temporalClient)
+	h := httpapi.New(cfg, dbStore.Pool, dbStore.Queries, temporalClient)
 	server := &http.Server{
 		Addr:    cfg.ListenAddr,
 		Handler: h.Routes(),
@@ -64,4 +56,22 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = server.Shutdown(shutdownCtx)
+}
+
+func connectTemporalWithRetry(ctx context.Context, cfg config.Config) (client.Client, error) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		c, err := workflow.NewClient(cfg)
+		if err == nil {
+			return c, nil
+		}
+		log.Printf("temporal connect retry: %v", err)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
