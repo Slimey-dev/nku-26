@@ -1,0 +1,16 @@
+{
+  "status": "completed",
+  "parser_version": "psp-ingest-v1",
+  "session_number": 1,
+  "term_number": 10,
+  "counts": {
+    "pages": 376,
+    "days": 2,
+    "agenda_items": 19,
+    "members": 203,
+    "utterances": 2754,
+    "votes": 20,
+    "vote_ballots": 4000
+  },
+  "dataset_path": "/out/artifacts/dataset.json"
+}

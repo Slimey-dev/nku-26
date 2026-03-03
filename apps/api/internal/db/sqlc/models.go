@@ -8,6 +8,75 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AgendaChunk struct {
+	ID            int64  `json:"id"`
+	SessionDayID  int64  `json:"session_day_id"`
+	AgendaItemID  *int64 `json:"agenda_item_id"`
+	ChunkSeq      int32  `json:"chunk_seq"`
+	TextRaw       string `json:"text_raw"`
+	TextClean     string `json:"text_clean"`
+	SourceUrl     string `json:"source_url"`
+	LastSeenRunID string `json:"last_seen_run_id"`
+}
+
+type AgendaItem struct {
+	ID            int64   `json:"id"`
+	SessionID     int64   `json:"session_id"`
+	AgendaNumber  *int32  `json:"agenda_number"`
+	Title         string  `json:"title"`
+	IsProcedural  bool    `json:"is_procedural"`
+	SourceAnchor  *string `json:"source_anchor"`
+	SourceUrl     string  `json:"source_url"`
+	LastSeenRunID string  `json:"last_seen_run_id"`
+}
+
+type DayAgendaRef struct {
+	ID            int64  `json:"id"`
+	SessionDayID  int64  `json:"session_day_id"`
+	AgendaItemID  *int64 `json:"agenda_item_id"`
+	QAnchor       string `json:"q_anchor"`
+	SourceUrl     string `json:"source_url"`
+	SequenceInDay int32  `json:"sequence_in_day"`
+	LastSeenRunID string `json:"last_seen_run_id"`
+}
+
+type FactCheck struct {
+	ID          int64              `json:"id"`
+	UtteranceID *int64             `json:"utterance_id"`
+	SessionID   int64              `json:"session_id"`
+	ClaimText   string             `json:"claim_text"`
+	Verdict     string             `json:"verdict"`
+	Explanation string             `json:"explanation"`
+	Sources     []byte             `json:"sources"`
+	Model       string             `json:"model"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type IngestRun struct {
+	ID                  string             `json:"id"`
+	TargetTerm          int32              `json:"target_term"`
+	TargetSessionNumber int32              `json:"target_session_number"`
+	Status              string             `json:"status"`
+	StartedAt           pgtype.Timestamptz `json:"started_at"`
+	FinishedAt          pgtype.Timestamptz `json:"finished_at"`
+	SourceRootUrl       string             `json:"source_root_url"`
+	ParserVersion       string             `json:"parser_version"`
+	Error               *string            `json:"error"`
+}
+
+type IngestRunPage struct {
+	ID           int64              `json:"id"`
+	IngestRunID  string             `json:"ingest_run_id"`
+	Url          string             `json:"url"`
+	HttpStatus   int32              `json:"http_status"`
+	FetchedAt    pgtype.Timestamptz `json:"fetched_at"`
+	ContentHash  *string            `json:"content_hash"`
+	Encoding     *string            `json:"encoding"`
+	ContentBytes *int32             `json:"content_bytes"`
+	ParseStatus  string             `json:"parse_status"`
+	ParseError   *string            `json:"parse_error"`
+}
+
 type Job struct {
 	ID         string             `json:"id"`
 	Status     string             `json:"status"`
@@ -25,4 +94,134 @@ type JobEvent struct {
 	EventType string             `json:"event_type"`
 	Payload   []byte             `json:"payload"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type Member struct {
+	ID              int64       `json:"id"`
+	PspPersonID     int32       `json:"psp_person_id"`
+	FullName        string      `json:"full_name"`
+	TitlesPrefix    *string     `json:"titles_prefix"`
+	TitlesSuffix    *string     `json:"titles_suffix"`
+	BirthDate       pgtype.Date `json:"birth_date"`
+	ElectoralRegion *string     `json:"electoral_region"`
+	CandidateParty  *string     `json:"candidate_party"`
+	ProfileUrl      string      `json:"profile_url"`
+	LastSeenRunID   string      `json:"last_seen_run_id"`
+}
+
+type MemberAffiliation struct {
+	ID              int64       `json:"id"`
+	MemberID        int64       `json:"member_id"`
+	AffiliationType string      `json:"affiliation_type"`
+	AffiliationName string      `json:"affiliation_name"`
+	ValidFrom       pgtype.Date `json:"valid_from"`
+	ValidTo         pgtype.Date `json:"valid_to"`
+	SourceUrl       string      `json:"source_url"`
+	LastSeenRunID   string      `json:"last_seen_run_id"`
+}
+
+type Session struct {
+	ID            int64              `json:"id"`
+	TermID        int64              `json:"term_id"`
+	SessionNumber int32              `json:"session_number"`
+	Status        *string            `json:"status"`
+	StartedAt     pgtype.Timestamptz `json:"started_at"`
+	EndedAt       pgtype.Timestamptz `json:"ended_at"`
+	SourceUrl     string             `json:"source_url"`
+	LastSeenRunID string             `json:"last_seen_run_id"`
+}
+
+type SessionDay struct {
+	ID            int64       `json:"id"`
+	SessionID     int64       `json:"session_id"`
+	DayDate       pgtype.Date `json:"day_date"`
+	DayOrder      int32       `json:"day_order"`
+	SourceUrl     string      `json:"source_url"`
+	LastSeenRunID string      `json:"last_seen_run_id"`
+}
+
+type Summary struct {
+	ID                 int64              `json:"id"`
+	SessionID          int64              `json:"session_id"`
+	SummaryType        string             `json:"summary_type"`
+	Language           string             `json:"language"`
+	Version            int32              `json:"version"`
+	ModelName          string             `json:"model_name"`
+	PromptVersion      string             `json:"prompt_version"`
+	ContentMarkdown    string             `json:"content_markdown"`
+	ContentJson        []byte             `json:"content_json"`
+	GeneratedFromRunID string             `json:"generated_from_run_id"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+}
+
+type SummarySource struct {
+	ID         int64  `json:"id"`
+	SummaryID  int64  `json:"summary_id"`
+	SourceType string `json:"source_type"`
+	SourceID   int64  `json:"source_id"`
+}
+
+type Term struct {
+	ID         int64       `json:"id"`
+	TermNumber int32       `json:"term_number"`
+	Label      string      `json:"label"`
+	StartDate  pgtype.Date `json:"start_date"`
+	EndDate    pgtype.Date `json:"end_date"`
+}
+
+type Utterance struct {
+	ID              int64              `json:"id"`
+	SessionDayID    int64              `json:"session_day_id"`
+	AgendaItemID    *int64             `json:"agenda_item_id"`
+	MemberID        *int64             `json:"member_id"`
+	SpeakerLabelRaw *string            `json:"speaker_label_raw"`
+	SpeakerRoleRaw  *string            `json:"speaker_role_raw"`
+	UtteranceSeq    int32              `json:"utterance_seq"`
+	TextRaw         string             `json:"text_raw"`
+	TextClean       string             `json:"text_clean"`
+	SourceSpeechUrl string             `json:"source_speech_url"`
+	SourceAnchor    *string            `json:"source_anchor"`
+	StartedAt       pgtype.Timestamptz `json:"started_at"`
+	EndedAt         pgtype.Timestamptz `json:"ended_at"`
+	AudioUrl        *string            `json:"audio_url"`
+	VideoRef        *string            `json:"video_ref"`
+	LastSeenRunID   string             `json:"last_seen_run_id"`
+}
+
+type Vote struct {
+	ID                  int64              `json:"id"`
+	PspVoteIDG          int32              `json:"psp_vote_id_g"`
+	SessionID           int64              `json:"session_id"`
+	VoteNumberInSession int32              `json:"vote_number_in_session"`
+	AgendaItemID        *int64             `json:"agenda_item_id"`
+	Title               string             `json:"title"`
+	VotedAt             pgtype.Timestamptz `json:"voted_at"`
+	ResultLabel         string             `json:"result_label"`
+	ResultPassed        bool               `json:"result_passed"`
+	SourceVoteListUrl   string             `json:"source_vote_list_url"`
+	SourceRollcallUrl   string             `json:"source_rollcall_url"`
+	LastSeenRunID       string             `json:"last_seen_run_id"`
+}
+
+type VoteBallot struct {
+	ID             int64   `json:"id"`
+	VoteID         int64   `json:"vote_id"`
+	MemberID       int64   `json:"member_id"`
+	ClubNameAtVote *string `json:"club_name_at_vote"`
+	BallotCode     string  `json:"ballot_code"`
+	BallotLabel    string  `json:"ballot_label"`
+	SourceUrl      string  `json:"source_url"`
+	LastSeenRunID  string  `json:"last_seen_run_id"`
+}
+
+type VoteTotal struct {
+	ID             int64  `json:"id"`
+	VoteID         int64  `json:"vote_id"`
+	PresentCount   *int32 `json:"present_count"`
+	NeededCount    *int32 `json:"needed_count"`
+	YesCount       *int32 `json:"yes_count"`
+	NoCount        *int32 `json:"no_count"`
+	AbstainCount   *int32 `json:"abstain_count"`
+	ExcusedCount   *int32 `json:"excused_count"`
+	NotLoggedCount *int32 `json:"not_logged_count"`
 }

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: NKU26 API
-  version: 0.1.0
+  version: 0.2.0
 servers:
   - url: http://localhost:8080
 paths:
@@ -9,62 +9,259 @@ paths:
     get:
       operationId: getHealthz
       responses:
-        '200':
+        "200":
           description: ok
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HealthResponse'
+                $ref: "#/components/schemas/HealthResponse"
   /readyz:
     get:
       operationId: getReadyz
       responses:
-        '200':
+        "200":
           description: ready
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ReadyResponse'
-        '503':
+                $ref: "#/components/schemas/ReadyResponse"
+        "503":
           description: not ready
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ReadyResponse'
-  /v1/jobs/analysis:
+                $ref: "#/components/schemas/ReadyResponse"
+  /v1/sessions:
+    get:
+      operationId: getV1Sessions
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 20
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: session list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListResponse"
+  /v1/sessions/{sessionNumber}/summary:
+    get:
+      operationId: getV1SessionsSessionNumberSummary
+      parameters:
+        - in: path
+          name: sessionNumber
+          required: true
+          schema:
+            type: integer
+        - in: query
+          name: type
+          required: true
+          schema:
+            type: string
+            enum: [session, day, agenda, speaker, vote_overview]
+        - in: query
+          name: version
+          required: false
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummaryResponse"
+        "404":
+          description: missing
+  /v1/sessions/{sessionNumber}/days:
+    get:
+      operationId: getV1SessionsSessionNumberDays
+      parameters:
+        - in: path
+          name: sessionNumber
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: session days
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionDaysResponse"
+        "404":
+          description: missing
+  /v1/sessions/{sessionNumber}/votes:
+    get:
+      operationId: getV1SessionsSessionNumberVotes
+      parameters:
+        - in: path
+          name: sessionNumber
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: votes in session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoteListResponse"
+        "404":
+          description: missing
+  /v1/sessions/{sessionNumber}/fact-checks:
+    get:
+      operationId: getV1SessionsSessionNumberFactChecks
+      parameters:
+        - in: path
+          name: sessionNumber
+          required: true
+          schema:
+            type: integer
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: fact checks for session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FactCheckListResponse"
+  /v1/votes/{voteId}:
+    get:
+      operationId: getV1VotesVoteId
+      parameters:
+        - in: path
+          name: voteId
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: vote detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoteDetailResponse"
+        "404":
+          description: missing
+  /v1/members:
+    get:
+      operationId: getV1Members
+      parameters:
+        - in: query
+          name: party
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: member list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberListResponse"
+  /v1/members/{memberId}:
+    get:
+      operationId: getV1MembersMemberId
+      parameters:
+        - in: path
+          name: memberId
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: member detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberDetailResponse"
+        "404":
+          description: missing
+  /v1/ingest/sessions/{sessionNumber}:
     post:
-      operationId: postV1JobsAnalysis
+      operationId: postV1IngestSessionsSessionNumber
+      parameters:
+        - in: path
+          name: sessionNumber
+          required: true
+          schema:
+            type: integer
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CreateJobRequest'
+              $ref: "#/components/schemas/CreateIngestRequest"
       responses:
-        '202':
+        "202":
           description: accepted
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CreateJobResponse'
-  /v1/jobs/{jobId}:
+                $ref: "#/components/schemas/CreateIngestResponse"
+  /v1/ingest/runs/{ingestRunId}:
     get:
-      operationId: getV1JobsJobId
+      operationId: getV1IngestRunsIngestRunId
       parameters:
         - in: path
-          name: jobId
+          name: ingestRunId
           required: true
           schema:
             type: string
       responses:
-        '200':
-          description: job
+        "200":
+          description: ingest run
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/JobResponse'
-        '404':
+                $ref: "#/components/schemas/IngestRunResponse"
+        "404":
           description: missing
+  /v1/fact-check:
+    post:
+      operationId: postV1FactCheck
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateFactCheckRequest"
+      responses:
+        "202":
+          description: accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateFactCheckResponse"
 components:
   schemas:
     HealthResponse:
@@ -83,33 +280,397 @@ components:
           type: object
           additionalProperties:
             type: string
-    CreateJobRequest:
+    SessionListResponse:
       type: object
-      required: [source_url]
+      required: [sessions]
       properties:
-        source_url:
-          type: string
-        claim_hint:
-          type: string
-    CreateJobResponse:
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionItem"
+    SessionItem:
       type: object
-      required: [job_id, status]
+      required: [term_number, session_number, source_url]
       properties:
-        job_id:
-          type: string
+        term_number:
+          type: integer
+        session_number:
+          type: integer
         status:
-          type: string
-    JobResponse:
-      type: object
-      required: [job_id, status]
-      properties:
-        job_id:
-          type: string
-        status:
-          type: string
-        result_path:
           type: string
           nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        source_url:
+          type: string
+    SessionDaysResponse:
+      type: object
+      required: [days]
+      properties:
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionDay"
+    SessionDay:
+      type: object
+      required: [day_order, day_date, source_url]
+      properties:
+        day_order:
+          type: integer
+        day_date:
+          type: string
+          format: date
+        source_url:
+          type: string
+    VoteListResponse:
+      type: object
+      required: [votes]
+      properties:
+        votes:
+          type: array
+          items:
+            $ref: "#/components/schemas/VoteItem"
+    VoteItem:
+      type: object
+      required: [id, vote_number, title, result_label, result_passed]
+      properties:
+        id:
+          type: integer
+          format: int64
+        vote_number:
+          type: integer
+        title:
+          type: string
+        agenda_title:
+          type: string
+          nullable: true
+        voted_at:
+          type: string
+          format: date-time
+          nullable: true
+        result_label:
+          type: string
+        result_passed:
+          type: boolean
+        yes_count:
+          type: integer
+          nullable: true
+        no_count:
+          type: integer
+          nullable: true
+        abstain_count:
+          type: integer
+          nullable: true
+    VoteDetailResponse:
+      type: object
+      required:
+        [
+          id,
+          vote_number,
+          title,
+          result_label,
+          result_passed,
+          party_breakdown,
+          ballots,
+        ]
+      properties:
+        id:
+          type: integer
+          format: int64
+        vote_number:
+          type: integer
+        title:
+          type: string
+        agenda_title:
+          type: string
+          nullable: true
+        voted_at:
+          type: string
+          format: date-time
+          nullable: true
+        result_label:
+          type: string
+        result_passed:
+          type: boolean
+        present_count:
+          type: integer
+          nullable: true
+        needed_count:
+          type: integer
+          nullable: true
+        yes_count:
+          type: integer
+          nullable: true
+        no_count:
+          type: integer
+          nullable: true
+        abstain_count:
+          type: integer
+          nullable: true
+        excused_count:
+          type: integer
+          nullable: true
+        not_logged_count:
+          type: integer
+          nullable: true
+        party_breakdown:
+          type: array
+          items:
+            $ref: "#/components/schemas/PartyVoteBreakdown"
+        ballots:
+          type: array
+          items:
+            $ref: "#/components/schemas/BallotItem"
+    PartyVoteBreakdown:
+      type: object
+      required: [party, ballot_code, count]
+      properties:
+        party:
+          type: string
+        ballot_code:
+          type: string
+        count:
+          type: integer
+    BallotItem:
+      type: object
+      required: [member_id, member_name, ballot_code, ballot_label]
+      properties:
+        member_id:
+          type: integer
+          format: int64
+        member_name:
+          type: string
+        ballot_code:
+          type: string
+        ballot_label:
+          type: string
+        club_name:
+          type: string
+          nullable: true
+    MemberListResponse:
+      type: object
+      required: [members]
+      properties:
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberItem"
+    MemberItem:
+      type: object
+      required: [id, psp_person_id, full_name, profile_url]
+      properties:
+        id:
+          type: integer
+          format: int64
+        psp_person_id:
+          type: integer
+        full_name:
+          type: string
+        titles_prefix:
+          type: string
+          nullable: true
+        titles_suffix:
+          type: string
+          nullable: true
+        electoral_region:
+          type: string
+          nullable: true
+        candidate_party:
+          type: string
+          nullable: true
+        profile_url:
+          type: string
+    MemberDetailResponse:
+      type: object
+      required: [id, psp_person_id, full_name, profile_url, affiliations]
+      properties:
+        id:
+          type: integer
+          format: int64
+        psp_person_id:
+          type: integer
+        full_name:
+          type: string
+        titles_prefix:
+          type: string
+          nullable: true
+        titles_suffix:
+          type: string
+          nullable: true
+        birth_date:
+          type: string
+          format: date
+          nullable: true
+        electoral_region:
+          type: string
+          nullable: true
+        candidate_party:
+          type: string
+          nullable: true
+        profile_url:
+          type: string
+        affiliations:
+          type: array
+          items:
+            $ref: "#/components/schemas/AffiliationItem"
+    AffiliationItem:
+      type: object
+      required: [affiliation_type, affiliation_name]
+      properties:
+        affiliation_type:
+          type: string
+        affiliation_name:
+          type: string
+        valid_from:
+          type: string
+          format: date
+          nullable: true
+        valid_to:
+          type: string
+          format: date
+          nullable: true
+    FactCheckListResponse:
+      type: object
+      required: [fact_checks]
+      properties:
+        fact_checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/FactCheckItem"
+    FactCheckItem:
+      type: object
+      required: [id, claim_text, verdict, explanation, model, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        utterance_id:
+          type: integer
+          format: int64
+          nullable: true
+        speaker_name:
+          type: string
+          nullable: true
+        claim_text:
+          type: string
+        verdict:
+          type: string
+          enum: ["true", "false", misleading, unverifiable]
+        explanation:
+          type: string
+        sources:
+          type: object
+          nullable: true
+        model:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    CreateFactCheckRequest:
+      type: object
+      required: [term_number, session_number]
+      properties:
+        term_number:
+          type: integer
+        session_number:
+          type: integer
+        utterance_id:
+          type: integer
+          format: int64
+        claim_text:
+          type: string
+    CreateFactCheckResponse:
+      type: object
+      required: [status, workflow_id]
+      properties:
+        status:
+          type: string
+        workflow_id:
+          type: string
+    SummaryResponse:
+      type: object
+      required: [session_number, type, language, version, content_markdown]
+      properties:
+        session_number:
+          type: integer
+        type:
+          type: string
+          enum: [session, day, agenda, speaker, vote_overview]
+        language:
+          type: string
+          enum: [cs]
+        version:
+          type: integer
+        content_markdown:
+          type: string
+        content_json:
+          type: object
+          nullable: true
+    CreateIngestRequest:
+      type: object
+      required: [term_number, mode]
+      properties:
+        term_number:
+          type: integer
+        mode:
+          type: string
+          enum: [full]
+        source_root_url:
+          type: string
+    CreateIngestResponse:
+      type: object
+      required: [ingest_run_id, status]
+      properties:
+        ingest_run_id:
+          type: string
+        status:
+          type: string
+    IngestRunResponse:
+      type: object
+      required:
+        [
+          ingest_run_id,
+          target_term,
+          target_session_number,
+          status,
+          source_root_url,
+          parser_version,
+          pages_total,
+          pages_failed,
+        ]
+      properties:
+        ingest_run_id:
+          type: string
+        target_term:
+          type: integer
+        target_session_number:
+          type: integer
+        status:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        source_root_url:
+          type: string
+        parser_version:
+          type: string
         error:
           type: string
           nullable: true
+        pages_total:
+          type: integer
+          format: int64
+        pages_failed:
+          type: integer
+          format: int64
