@@ -641,6 +641,199 @@ func (h *Handler) GetV1OpenDataPoslanci(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, gen.OpenDataPoslanciResponse{Strany: responseParties})
 }
 
+func (h *Handler) GetV1OpenDataJednani(w http.ResponseWriter, r *http.Request, params gen.GetV1OpenDataJednaniParams) {
+	termNumber := defaultTerm
+	if params.TermNumber != nil && *params.TermNumber > 0 {
+		termNumber = int32(*params.TermNumber)
+	}
+
+	sessionNumbers := make([]int32, 0, 8)
+	if params.SessionNumber != nil && *params.SessionNumber > 0 {
+		sessionNumbers = append(sessionNumbers, int32(*params.SessionNumber))
+	} else {
+		rows, err := h.queries.ListSessions(r.Context(), dbsqlc.ListSessionsParams{Limit: 500, Offset: 0})
+		if err != nil {
+			http.Error(w, "failed to load sessions", http.StatusInternalServerError)
+			return
+		}
+		for _, row := range rows {
+			if row.TermNumber == termNumber {
+				sessionNumbers = append(sessionNumbers, row.SessionNumber)
+			}
+		}
+	}
+
+	items := make([]gen.OpenDataSession, 0, len(sessionNumbers))
+	for _, sessionNumber := range sessionNumbers {
+		item, err := h.buildOpenDataSession(r.Context(), termNumber, sessionNumber)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			http.Error(w, "failed to build open data session", http.StatusInternalServerError)
+			return
+		}
+		items = append(items, item)
+	}
+
+	writeJSON(w, http.StatusOK, gen.OpenDataJednaniResponse{Jednani: items})
+}
+
+func (h *Handler) buildOpenDataSession(ctx context.Context, termNumber, sessionNumber int32) (gen.OpenDataSession, error) {
+	session, err := h.queries.GetSessionByTermAndNumber(ctx, dbsqlc.GetSessionByTermAndNumberParams{
+		TermNumber:    termNumber,
+		SessionNumber: sessionNumber,
+	})
+	if err != nil {
+		return gen.OpenDataSession{}, err
+	}
+
+	days, err := h.queries.GetSessionDays(ctx, dbsqlc.GetSessionDaysParams{
+		TermNumber:    termNumber,
+		SessionNumber: sessionNumber,
+	})
+	if err != nil {
+		return gen.OpenDataSession{}, err
+	}
+
+	utterances, err := h.queries.GetAllUtterancesForSession(ctx, dbsqlc.GetAllUtterancesForSessionParams{
+		TermNumber:    termNumber,
+		SessionNumber: sessionNumber,
+	})
+	if err != nil {
+		return gen.OpenDataSession{}, err
+	}
+
+	votes, err := h.queries.GetVotesBySession(ctx, dbsqlc.GetVotesBySessionParams{
+		TermNumber:    termNumber,
+		SessionNumber: sessionNumber,
+	})
+	if err != nil {
+		return gen.OpenDataSession{}, err
+	}
+
+	firstDate := ""
+	if len(days) > 0 && days[0].DayDate.Valid {
+		firstDate = formatOpenDataDate(days[0].DayDate.Time)
+	}
+
+	var startTime string
+	var endTime string
+	uniqueTimes := map[string]struct{}{}
+	for _, utterance := range utterances {
+		if !utterance.StartedAt.Valid {
+			continue
+		}
+		formatted := utterance.StartedAt.Time.Format("15:04")
+		uniqueTimes[formatted] = struct{}{}
+		if startTime == "" || formatted < startTime {
+			startTime = formatted
+		}
+		if endTime == "" || formatted > endTime {
+			endTime = formatted
+		}
+	}
+	if startTime == "" {
+		startTime = deriveSessionTime(session.SourceUrl, true)
+	}
+	if endTime == "" {
+		endTime = deriveSessionTime(session.SourceUrl, false)
+	}
+	if len(uniqueTimes) <= 1 {
+		startTime = ""
+		endTime = ""
+	}
+
+	predseda := ""
+	if len(utterances) > 0 {
+		predseda = cleanPersonName(nonEmptyStringValue(utterances[0].MemberName, utterances[0].SpeakerLabelRaw))
+	}
+
+	type agendaBucket struct {
+		number   int
+		title    string
+		speakers []gen.OpenDataSpeaker
+		order    int
+	}
+	bucketsByKey := map[string]*agendaBucket{}
+	bucketOrder := make([]string, 0, 8)
+	for idx, utterance := range utterances {
+		agendaNumber := 0
+		agendaTitle := "Zahájení schůze"
+		if utterance.AgendaNumber != nil {
+			agendaNumber = int(*utterance.AgendaNumber)
+		}
+		if utterance.AgendaTitle != nil && strings.TrimSpace(*utterance.AgendaTitle) != "" {
+			agendaTitle = strings.TrimSpace(*utterance.AgendaTitle)
+		} else if idx > 0 {
+			agendaTitle = "Průběh schůze"
+		}
+		key := fmt.Sprintf("%d|%s", agendaNumber, agendaTitle)
+		bucket, ok := bucketsByKey[key]
+		if !ok {
+			bucket = &agendaBucket{number: agendaNumber, title: agendaTitle, order: idx}
+			bucketsByKey[key] = bucket
+			bucketOrder = append(bucketOrder, key)
+		}
+		party := canonicalPartyName(strings.TrimSpace(nonEmptyOrPtr(utterance.MemberParty, nil)))
+		if party == "Nezařazení" && utterance.MemberParty == nil {
+			party = ""
+		}
+		bucket.speakers = append(bucket.speakers, gen.OpenDataSpeaker{
+			Jmeno:        cleanPersonName(nonEmptyStringValue(utterance.MemberName, utterance.SpeakerLabelRaw)),
+			Strana:       party,
+			DelkaProjevu: int32PtrToIntPtr(utterance.DurationSeconds),
+			Prepis:       cleanOpenDataTranscript(utterance.TextClean),
+		})
+	}
+	body := make([]gen.OpenDataAgendaItem, 0, len(bucketOrder))
+	for _, key := range bucketOrder {
+		bucket := bucketsByKey[key]
+		body = append(body, gen.OpenDataAgendaItem{CisloBodu: bucket.number, Nazev: bucket.title, Recnici: bucket.speakers})
+	}
+
+	openVotes := make([]gen.OpenDataVote, 0, len(votes))
+	for _, vote := range votes {
+		agendaNumber := 0
+		if vote.AgendaNumber != nil {
+			agendaNumber = int(*vote.AgendaNumber)
+		}
+		present := int32PtrValue(vote.PresentCount)
+		yes := int32PtrValue(vote.YesCount)
+		no := int32PtrValue(vote.NoCount)
+		abstain := int32PtrValue(vote.AbstainCount)
+		nehlasovalo := present - yes - no - abstain
+		if nehlasovalo < 0 {
+			nehlasovalo = 0
+		}
+		openVotes = append(openVotes, gen.OpenDataVote{
+			CisloHlasovani: int(vote.VoteNumberInSession),
+			CisloBodu:      agendaNumber,
+			Nazev:          vote.Title,
+			Pro:            yes,
+			Proti:          no,
+			ZdrzelSe:       abstain,
+			Nehlasovalo:    nehlasovalo,
+			Vysledek:       normalizeVoteResult(vote.ResultLabel, vote.ResultPassed),
+		})
+	}
+
+	return gen.OpenDataSession{
+		Id:          fmt.Sprintf("%03d", sessionNumber),
+		Datum:       firstDate,
+		CasZacatku:  startTime,
+		CasKonce:    endTime,
+		CisloSchuze: int(sessionNumber),
+		Predseda:    predseda,
+		BodyJednani: body,
+		Hlasovani:   openVotes,
+		Zaznam: gen.OpenDataRecord{
+			AudioUrl: pspAudioURL(termNumber, days),
+			ZapisUrl: pspStenprotSessionURL(termNumber, sessionNumber),
+		},
+	}, nil
+}
+
 func (h *Handler) GetV1MembersMemberId(w http.ResponseWriter, r *http.Request, memberId int64) {
 	m, err := h.queries.GetMemberByID(r.Context(), memberId)
 	if err != nil {
@@ -1403,6 +1596,82 @@ func parseSeatNumber(value string) int {
 		return 1 << 30
 	}
 	return parsed
+}
+
+func formatOpenDataDate(t time.Time) string {
+	return t.Format("02-01-2006")
+}
+
+func deriveSessionTime(sourceURL string, isStart bool) string {
+	_ = sourceURL
+	if isStart {
+		return ""
+	}
+	return ""
+}
+
+func pspStenprotSessionURL(termNumber, sessionNumber int32) string {
+	termPath := "2025ps"
+	if termNumber == 9 {
+		termPath = "2021ps"
+	}
+	return fmt.Sprintf("https://www.psp.cz/eknih/%s/stenprot/%03dschuz/", termPath, sessionNumber)
+}
+
+func pspAudioURL(termNumber int32, days []dbsqlc.GetSessionDaysRow) string {
+	termPath := "2025ps"
+	if termNumber == 9 {
+		termPath = "2021ps"
+	}
+	if len(days) > 0 && days[0].DayDate.Valid {
+		day := days[0].DayDate.Time
+		return fmt.Sprintf("https://www.psp.cz/eknih/%s/audio/%04d/%02d/%02d/", termPath, day.Year(), day.Month(), day.Day())
+	}
+	return fmt.Sprintf("https://www.psp.cz/eknih/%s/audio/index.htm", termPath)
+}
+
+func cleanOpenDataTranscript(text string) string {
+	cleaned := strings.ReplaceAll(text, "***\nNeautorizováno!", "")
+	cleaned = strings.ReplaceAll(cleaned, "***\n\nNeautorizováno!", "")
+	cleaned = strings.ReplaceAll(cleaned, "***\nNeautorizováno!\n", "")
+	cleaned = strings.ReplaceAll(cleaned, "Neautorizováno!", "")
+	return strings.TrimSpace(cleaned)
+}
+
+func nonEmptyOrPtr(primary, fallback *string) string {
+	if primary != nil && strings.TrimSpace(*primary) != "" {
+		return strings.TrimSpace(*primary)
+	}
+	if fallback != nil && strings.TrimSpace(*fallback) != "" {
+		return strings.TrimSpace(*fallback)
+	}
+	return ""
+}
+
+func nonEmptyStringValue(primary, fallback string) string {
+	if strings.TrimSpace(primary) != "" {
+		return strings.TrimSpace(primary)
+	}
+	return strings.TrimSpace(fallback)
+}
+
+func int32PtrValue(v *int32) int {
+	if v == nil {
+		return 0
+	}
+	return int(*v)
+}
+
+func normalizeVoteResult(label string, passed bool) string {
+	normalized := strings.ToLower(strings.TrimSpace(label))
+	switch {
+	case strings.Contains(normalized, "přijat"), strings.Contains(normalized, "schválen"), passed:
+		return "schváleno"
+	case strings.Contains(normalized, "zamítn"), strings.Contains(normalized, "nepřijat"):
+		return "zamítnuto"
+	default:
+		return label
+	}
 }
 
 func defaultPagination(limitP, offsetP *int, defaultLimit int) (int, int) {

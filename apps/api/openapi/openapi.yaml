@@ -247,6 +247,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OpenDataPoslanciResponse"
+  /v1/open-data/jednani:
+    get:
+      operationId: getV1OpenDataJednani
+      parameters:
+        - in: query
+          name: term_number
+          schema:
+            type: integer
+            default: 10
+        - in: query
+          name: session_number
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: session open data export
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenDataJednaniResponse"
   /v1/members/{memberId}:
     get:
       operationId: getV1MembersMemberId
@@ -845,6 +865,105 @@ components:
           type: array
           items:
             type: string
+    OpenDataJednaniResponse:
+      type: object
+      required: [jednani]
+      properties:
+        jednani:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpenDataSession"
+    OpenDataSession:
+      type: object
+      required:
+        [
+          id,
+          datum,
+          cas_zacatku,
+          cas_konce,
+          cislo_schuze,
+          predseda,
+          body_jednani,
+          hlasovani,
+          zaznam,
+        ]
+      properties:
+        id:
+          type: string
+        datum:
+          type: string
+        cas_zacatku:
+          type: string
+        cas_konce:
+          type: string
+        cislo_schuze:
+          type: integer
+        predseda:
+          type: string
+        body_jednani:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpenDataAgendaItem"
+        hlasovani:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpenDataVote"
+        zaznam:
+          $ref: "#/components/schemas/OpenDataRecord"
+    OpenDataAgendaItem:
+      type: object
+      required: [cislo_bodu, nazev, recnici]
+      properties:
+        cislo_bodu:
+          type: integer
+        nazev:
+          type: string
+        recnici:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpenDataSpeaker"
+    OpenDataSpeaker:
+      type: object
+      required: [jmeno, strana, delka_projevu, prepis]
+      properties:
+        jmeno:
+          type: string
+        strana:
+          type: string
+        delka_projevu:
+          type: integer
+          nullable: true
+        prepis:
+          type: string
+    OpenDataVote:
+      type: object
+      required:
+        [cislo_hlasovani, cislo_bodu, nazev, pro, proti, zdrzel_se, nehlasovalo, vysledek]
+      properties:
+        cislo_hlasovani:
+          type: integer
+        cislo_bodu:
+          type: integer
+        nazev:
+          type: string
+        pro:
+          type: integer
+        proti:
+          type: integer
+        zdrzel_se:
+          type: integer
+        nehlasovalo:
+          type: integer
+        vysledek:
+          type: string
+    OpenDataRecord:
+      type: object
+      required: [audio_url, zapis_url]
+      properties:
+        audio_url:
+          type: string
+        zapis_url:
+          type: string
     AffiliationItem:
       type: object
       required: [affiliation_type, affiliation_name]
