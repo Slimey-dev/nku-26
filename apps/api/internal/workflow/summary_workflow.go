@@ -47,13 +47,15 @@ type RunSummarizerInput struct {
 
 // RunSummarizerOutput is the output of the summarizer agent.
 type RunSummarizerOutput struct {
-	SummaryFile string `json:"summary_file"` // absolute path to summary.md
+	SummaryFile   string `json:"summary_file"`   // absolute path to summary.md
+	BriefingsFile string `json:"briefings_file"` // absolute path to briefings.json
 }
 
 // PersistResultsInput is the input for persisting final results to DB.
 type PersistResultsInput struct {
 	WorkspacePath string `json:"workspace_path"`
-	SummaryFile   string `json:"summary_file"` // absolute path to summary.md
+	SummaryFile   string `json:"summary_file"`   // absolute path to summary.md
+	BriefingsFile string `json:"briefings_file"` // absolute path to briefings.json
 	SessionID     int64  `json:"session_id"`
 	RunID         string `json:"run_id"`
 }
@@ -112,6 +114,7 @@ func SummaryWorkflow(ctx workflow.Context, input SummaryWorkflowInput) error {
 	err = workflow.ExecuteActivity(persistCtx, PersistSummaryResultsActivityName, PersistResultsInput{
 		WorkspacePath: wsResult.WorkspacePath,
 		SummaryFile:   summarizerOut.SummaryFile,
+		BriefingsFile: summarizerOut.BriefingsFile,
 		SessionID:     wsResult.SessionID,
 		RunID:         input.RunID,
 	}).Get(ctx, nil)
@@ -192,7 +195,14 @@ func (a *SummaryActivities) RunSummarizer(ctx context.Context, input RunSummariz
 		return nil, fmt.Errorf("copy summary.md: %w", err)
 	}
 
-	return &RunSummarizerOutput{SummaryFile: dst}, nil
+	// Copy briefings.json from output dir to workspace
+	briefSrc := filepath.Join(result.OutDir, "briefings.json")
+	briefDst := filepath.Join(input.WorkspacePath, "briefings.json")
+	if err := copyFile(briefSrc, briefDst); err != nil {
+		return nil, fmt.Errorf("copy briefings.json: %w", err)
+	}
+
+	return &RunSummarizerOutput{SummaryFile: dst, BriefingsFile: briefDst}, nil
 }
 
 func (a *SummaryActivities) PersistResults(ctx context.Context, input PersistResultsInput) error {
@@ -206,6 +216,7 @@ func (a *SummaryActivities) PersistResults(ctx context.Context, input PersistRes
 		a.Queries,
 		input.WorkspacePath,
 		input.SummaryFile,
+		input.BriefingsFile,
 		input.SessionID,
 		input.RunID,
 		"session",

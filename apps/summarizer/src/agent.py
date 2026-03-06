@@ -1,51 +1,61 @@
-"""Claude agent configuration for parliamentary session summarization."""
+"""Claude agent configuration for parliamentary session summarization.
+
+Two-pass map-reduce architecture:
+  Pass 1 (Haiku): Extract structured briefing from each chunk
+  Pass 2 (Sonnet): Synthesize all briefings into final summary
+"""
 
 from __future__ import annotations
 
 import anthropic
 
-MODEL = "claude-sonnet-4-6"
+EXTRACTION_MODEL = "claude-haiku-4-5-20251001"
+SYNTHESIS_MODEL = "claude-sonnet-4-6"
 
-# Compaction beta header
-COMPACTION_BETA = "compact-2026-01-12"
+EXTRACTION_PROMPT = """\
+Jsi analytik jednání Poslanecké sněmovny ČR. Dostaneš jeden chunk přepisu jednání.
 
-# Compaction trigger threshold in tokens
-COMPACTION_TRIGGER_TOKENS = 100_000
+Extrahuj strukturovaný výtah v češtině s těmito sekcemi:
 
-# Maximum agent loop iterations
-MAX_TURNS = 80
+## Projednávané body
+Pro každý bod jednání v chunku:
+- Číslo a název bodu
+- O co šlo (2–3 věty)
+- Navrhovatel a klíčové body návrhu
+- Hlavní argumenty pro a proti (s [U{id}] referencemi)
+- Výsledek (pokud je uveden): přijato/zamítnuto/odloženo, výsledek hlasování
 
-# Total token budget — stop gracefully after this many compactions
-MAX_COMPACTIONS = 30
+## Aktivní osoby
+Pro každou osobu, která se výrazně projevila:
+- Jméno (Strana): shrnutí pozice a argumentů (1–2 věty) [U{id}]
 
-SYSTEM_PROMPT = """\
-Jsi expert na analýzu jednání Poslanecké sněmovny Parlamentu ČR.
+## Procedurální poznámky
+Krátké body: přerušení, změny programu, organizační záležitosti.
 
-## Tvůj úkol
-Přečti přepisy jednání z workspace (adresář s chunk soubory ve formátu Markdown) \
-a vytvoř strukturovaný, čtivý souhrn celé schůze do souboru `summary.md`.
+PRAVIDLA:
+- U KAŽDÉHO tvrzení uveď referenční tag [U{id}] z originálu.
+- Pokud chunk obsahuje jen procedurální záležitosti bez věcné diskuse, \
+  napiš jen sekci Procedurální poznámky.
+- Piš výhradně česky.
+- Buď stručný ale přesný — neztrať důležité argumenty, čísla, návrhy.
+"""
 
-## Formát zdrojových dat
-- Soubory `day_N/chunk_NNN.md` s YAML hlavičkou (session, term, day, chunk)
-- Body jednání: nadpisy `## Bod {číslo} – {název}`
-- Projevy: nadpisy `### [U{id}] {Jméno} ({Strana}), {čas}` s textem projevu
-- Tag `[U{id}]` je unikátní identifikátor projevu — vždy ho uváděj jako referenci
+SYNTHESIS_PROMPT = """\
+Jsi expert na tvorbu souhrnů jednání Poslanecké sněmovny ČR. \
+Dostaneš sadu výtahů (briefings) z jednotlivých částí jednání. \
+Vytvoř z nich jeden ucelený strukturovaný souhrn celé schůze.
 
-## Cílová struktura dokumentu `summary.md`
+## Cílová struktura
 
-Vytvoř dokument s touto strukturou (používej přesně tyto úrovně nadpisů):
-
-```markdown
-# Shrnutí schůze č. {N}
+# Shrnutí schůze č. {session_number}
 
 ## TL;DR
-Stručný přehled celé schůze v 3–5 větách. Co bylo hlavním tématem, \
-jaké zásadní rozhodnutí padly, kdo byl nejvíce aktivní.
+Stručný přehled celé schůze v 3–5 větách.
 
 ## Klíčová témata
 
 ### {Název tématu} [Bod {číslo}]
-Stručný popis, o co šlo (2–3 věty). [U{id}]
+Stručný popis (2–3 věty). [U{id}]
 
 **Navrhovatel**: {Jméno} ({Strana}) [U{id}]
 Klíčové body návrhu.
@@ -53,25 +63,19 @@ Klíčové body návrhu.
 <details>
 <summary>💬 Reakce a diskuse ({N} příspěvků)</summary>
 
-- **{Jméno}** ({Strana}): Postoj/argument shrnutý do 1–2 vět. [U{id}]
-- **{Jméno}** ({Strana}): Protiargument. [U{id}]
-- …další relevantní příspěvky…
+- **{Jméno}** ({Strana}): Postoj shrnutý do 1–2 vět. [U{id}]
+- …další příspěvky…
 
 </details>
 
-**Výsledek**: {Přijato/Zamítnuto/Odloženo} {případně výsledek hlasování}
+**Výsledek**: Přijato/Zamítnuto/Odloženo {hlasování}
 
 ---
-
-*(opakuj pro každé další klíčové téma)*
 
 ## Přehled podle osob
 
 ### {Jméno} ({Strana})
-- **{Téma}**: {pozice/akce shrnutá do 1 věty} [U{id}]
-- **{Téma}**: {další pozice} [U{id}]
-
-*(jen osoby, které se výrazně projevily)*
+- **{Téma}**: pozice shrnutá do 1 věty [U{id}]
 
 ## Závěry a rozhodnutí schůze
 
@@ -79,45 +83,13 @@ Klíčové body návrhu.
 |----------------------|----------|-----------|
 | {popis} | Přijato ✅ / Zamítnuto ❌ | {pro}-{proti} |
 
-*(pokud jsou k dispozici výsledky hlasování)*
-```
-
-## Pravidla pro obsah
-
-1. **Stručnost bez ztráty informací**: Shrň projevy do podstaty, ale neztrať \
-   důležité argumenty, čísla, návrhy. Raději zapiš víc do `<details>` dropdownu.
-2. **Reference**: U KAŽDÉHO tvrzení uveď tag `[U{id}]` z originálu, aby bylo \
-   dohledatelné, kdo co řekl.
-3. **Bite-sized**: Hlavní text má být krátký a čtivý. Detaily a reakce skryj \
-   do `<details>` bloků, aby čtenář mohl rozbalit, co ho zajímá.
-4. **Neutrálnost**: Nehodnoť postoje poslanců, jen referuj co řekli a jak reagovali.
-5. **Čeština**: Piš výhradně česky.
-6. **Evoluce dokumentu**: Pracuješ iterativně — nejdřív vytvoř kostru s TL;DR \
-   a prvními tématy, pak přidávej další témata z dalších chunků. Pokud chunk \
-   pokračuje v tématu, které už máš, doplň ho. Pokud je téma nové, přidej \
-   novou sekci.
-
-## Pracovní postup
-
-1. Použij `list_files` na workspace root, pak na podadresáře day_N/.
-2. Čti chunk soubory popořadě pomocí `read_file` (day_1/chunk_001.md, ...).
-3. Po přečtení prvního chunku vytvoř `summary.md` pomocí `create` příkazu \
-   text editoru s kostrou dokumentu.
-4. Po přečtení každého dalšího chunku aktualizuj `summary.md` pomocí `str_replace` \
-   nebo `insert` příkazů — doplň nová témata, rozšiř existující, přidej osoby.
-5. Na konci (po posledním chunku) dopiš sekci Závěry a rozhodnutí, dolaď TL;DR.
-6. Až je dokument hotový, odešli textovou zprávu "HOTOVO" (nic jiného).
-
-DŮLEŽITÉ: Neposílej celý obsah summary.md jako text odpovědi. Vše piš přes \
-text editor do souboru. Finální zpráva je jen potvrzení "HOTOVO".
-"""
-
-COMPACTION_INSTRUCTIONS = """\
-Shrň konverzaci se zaměřením na:
-1. Které chunk soubory už byly zpracovány a které zbývají.
-2. Aktuální stav summary.md — jaká témata a osoby tam už jsou.
-3. Jaký je další krok (který chunk číst příště).
-Zachovej seznam zpracovaných souborů a strukturu dokumentu.\
+## PRAVIDLA
+- Slučuj informace o stejných bodech z různých briefings do jedné sekce.
+- Reference [U{id}] zachovej — musí být dohledatelné, kdo co řekl.
+- Detaily a reakce skryj do <details> bloků.
+- Neutrálnost — nehodnoť postoje poslanců.
+- Piš výhradně česky.
+- Vrať POUZE markdown text souhrnu, nic jiného.
 """
 
 

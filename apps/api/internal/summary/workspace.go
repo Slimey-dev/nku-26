@@ -11,8 +11,8 @@ import (
 	dbsqlc "github.com/jakubdolezal/nku-26/internal/db/sqlc"
 )
 
-// MaxChunkChars is the target chunk size in characters (~100K).
-const MaxChunkChars = 100_000
+// MaxChunkChars is the target chunk size in characters (~30K).
+const MaxChunkChars = 30_000
 
 // WorkspaceResult is returned by PrepareWorkspace to the workflow.
 type WorkspaceResult struct {

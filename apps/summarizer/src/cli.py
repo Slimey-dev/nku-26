@@ -33,10 +33,12 @@ def main() -> None:
 
     try:
         if job_type == "summarize_session":
-            summary_md = run_summarizer_agent(workspace)
+            result = run_summarizer_agent(workspace)
             # Write summary.md to output
-            (output_dir / "summary.md").write_text(summary_md, encoding="utf-8")
-            report["model"] = "claude-sonnet-4-20250514"
+            (output_dir / "summary.md").write_text(result["summary"], encoding="utf-8")
+            # Write briefings.json (Haiku extraction outputs) to output
+            _write_json(output_dir / "briefings.json", result["briefings"])
+            report["model"] = "haiku-4.5+sonnet-4.6"
         else:
             report["status"] = "failed"
             report["error"] = f"Unknown job_type: {job_type}"

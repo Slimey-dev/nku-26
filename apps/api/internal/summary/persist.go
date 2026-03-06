@@ -2,6 +2,7 @@ package summary
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -20,6 +21,7 @@ func PersistSummaryResults(
 	queries *dbsqlc.Queries,
 	workspacePath string,
 	summaryFile string,
+	briefingsFile string,
 	sessionID int64,
 	runID string,
 	summaryType string,
@@ -41,16 +43,30 @@ func PersistSummaryResults(
 		return fmt.Errorf("get next version: %w", err)
 	}
 
+	// Read briefings JSON if available
+	var contentJSON []byte
+	if briefingsFile != "" {
+		raw, err := os.ReadFile(briefingsFile)
+		if err != nil {
+			return fmt.Errorf("read briefings file: %w", err)
+		}
+		// Validate it's valid JSON before storing
+		if !json.Valid(raw) {
+			return fmt.Errorf("briefings file is not valid JSON")
+		}
+		contentJSON = raw
+	}
+
 	// Create summary record
 	summaryID, err := queries.CreateSummary(ctx, dbsqlc.CreateSummaryParams{
 		SessionID:          sessionID,
 		SummaryType:        summaryType,
 		Language:           "cs",
 		Version:            version,
-		ModelName:          "claude-sonnet-4-20250514",
-		PromptVersion:      "v3-agent-compaction",
+		ModelName:          "haiku-4.5+sonnet-4.6",
+		PromptVersion:      "v2-map-reduce",
 		ContentMarkdown:    markdown,
-		ContentJson:        nil,
+		ContentJson:        contentJSON,
 		GeneratedFromRunID: runID,
 	})
 	if err != nil {
