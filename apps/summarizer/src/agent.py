@@ -27,7 +27,7 @@ Pro každý bod jednání v chunku:
 
 ## Aktivní osoby
 Pro každou osobu, která se výrazně projevila:
-- Jméno (Strana): shrnutí pozice a argumentů (1–2 věty) [U{id}]
+- Jméno: shrnutí pozice a argumentů (1–2 věty) [U{id}]
 
 ## Procedurální poznámky
 Krátké body: přerušení, změny programu, organizační záležitosti.
@@ -57,13 +57,13 @@ Stručný přehled celé schůze v 3–5 větách.
 ### {Název tématu} [Bod {číslo}]
 Stručný popis (2–3 věty). [U{id}]
 
-**Navrhovatel**: {Jméno} ({Strana}) [U{id}]
+**Navrhovatel**: {Jméno} [U{id}]
 Klíčové body návrhu.
 
 <details>
 <summary>💬 Reakce a diskuse ({N} příspěvků)</summary>
 
-- **{Jméno}** ({Strana}): Postoj shrnutý do 1–2 vět. [U{id}]
+- **{Jméno}**: Postoj shrnutý do 1–2 vět. [U{id}]
 - …další příspěvky…
 
 </details>
@@ -74,7 +74,7 @@ Klíčové body návrhu.
 
 ## Přehled podle osob
 
-### {Jméno} ({Strana})
+### {Jméno}
 - **{Téma}**: pozice shrnutá do 1 věty [U{id}]
 
 ## Závěry a rozhodnutí schůze
