@@ -116,11 +116,46 @@ func ScrapeDay(sc *Scraper, dayURL string, dayOrder int32) (*DayResult, error) {
 		}
 	})
 
-	speechLinks := sortedKeys(speechSet)
 	chunkLinks := sortedKeys(chunkSet)
 
-	// Pre-fetch all speech documents concurrently.
-	speechDocs := prefetchDocs(sc, speechLinks)
+	// Pre-fetch initial speech documents concurrently.
+	speechDocs := prefetchDocs(sc, sortedKeys(speechSet))
+
+	// Discover additional speech pages via navigation links.
+	// Some speech pages (e.g. multi-page oath ceremonies) are not linked
+	// from the day page but are reachable via "Další"/"Minulý" navigation.
+	for {
+		var toFetch []string
+		for srcURL, srcDoc := range speechDocs {
+			srcDoc.Find("a.prev, a.next").Each(func(_ int, a *goquery.Selection) {
+				href, exists := a.Attr("href")
+				if !exists {
+					return
+				}
+				absURL := stripFragment(resolveURL(srcURL, href))
+				if speechLinkRe.MatchString(absURL) {
+					if _, ok := speechSet[absURL]; !ok {
+						speechSet[absURL] = struct{}{}
+						toFetch = append(toFetch, absURL)
+						// Inherit agenda anchor from the linking page.
+						if qa, ok := speechAgenda[srcURL]; ok {
+							if _, exists := speechAgenda[absURL]; !exists {
+								speechAgenda[absURL] = qa
+							}
+						}
+					}
+				}
+			})
+		}
+		if len(toFetch) == 0 {
+			break
+		}
+		for k, v := range prefetchDocs(sc, toFetch) {
+			speechDocs[k] = v
+		}
+	}
+
+	speechLinks := sortedKeys(speechSet)
 
 	// Parse speeches (sequential to preserve utterance ordering)
 	memberIDs := map[int32]struct{}{}
@@ -182,7 +217,7 @@ func ScrapeDay(sc *Scraper, dayURL string, dayOrder int32) (*DayResult, error) {
 			}
 
 			utteranceSeq++
-			anchor := fmt.Sprintf("p%d", idx+1)
+			anchor := fmt.Sprintf("p%04d", idx+1)
 			result.Utterances = append(result.Utterances, Utterance{
 				DayURL:             dayURL,
 				AgendaSourceAnchor: agendaAnchor,

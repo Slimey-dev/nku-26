@@ -20,6 +20,11 @@ tasks:
           exit 1
         '
 
+  up-migrate:
+    cmds:
+      - task: up
+      - task: migrate-up
+
   down:
     cmds:
       - docker compose down -v

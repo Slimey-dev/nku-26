@@ -101,6 +101,20 @@ type CreateIngestRequestMode string
 type CreateIngestResponse struct {
 	IngestRunId string `json:"ingest_run_id"`
 	Status      string `json:"status"`
+	WorkflowId  string `json:"workflow_id"`
+}
+
+// BatchIngestResponse defines model for BatchIngestResponse.
+type BatchIngestResponse struct {
+	Runs []BatchIngestRunItem `json:"runs"`
+}
+
+// BatchIngestRunItem defines model for BatchIngestRunItem.
+type BatchIngestRunItem struct {
+	SessionNumber int    `json:"session_number"`
+	IngestRunId   string `json:"ingest_run_id"`
+	WorkflowId    string `json:"workflow_id"`
+	Status        string `json:"status"`
 }
 
 // FactCheckItem defines model for FactCheckItem.
@@ -316,6 +330,9 @@ type ServerInterface interface {
 	// (POST /v1/fact-check)
 	PostV1FactCheck(w http.ResponseWriter, r *http.Request)
 
+	// (POST /v1/ingest/all)
+	PostV1IngestAll(w http.ResponseWriter, r *http.Request)
+
 	// (GET /v1/ingest/runs/{ingestRunId})
 	GetV1IngestRunsIngestRunId(w http.ResponseWriter, r *http.Request, ingestRunId string)
 
@@ -363,6 +380,11 @@ func (_ Unimplemented) GetReadyz(w http.ResponseWriter, r *http.Request) {
 
 // (POST /v1/fact-check)
 func (_ Unimplemented) PostV1FactCheck(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /v1/ingest/all)
+func (_ Unimplemented) PostV1IngestAll(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -458,6 +480,20 @@ func (siw *ServerInterfaceWrapper) PostV1FactCheck(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV1FactCheck(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1IngestAll operation middleware
+func (siw *ServerInterfaceWrapper) PostV1IngestAll(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1IngestAll(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -911,6 +947,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/fact-check", wrapper.PostV1FactCheck)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/ingest/all", wrapper.PostV1IngestAll)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/ingest/runs/{ingestRunId}", wrapper.GetV1IngestRunsIngestRunId)
