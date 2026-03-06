@@ -16,8 +16,10 @@ SELECT
   u.id,
   u.utterance_seq,
   u.text_clean,
+  u.source_speech_url,
   COALESCE(u.speaker_label_raw, m.full_name) AS speaker_label_raw,
   u.started_at,
+  u.duration_seconds,
   u.session_day_id,
   u.agenda_item_id,
   u.member_id,
@@ -47,8 +49,10 @@ type GetAllUtterancesForSessionRow struct {
 	ID              int64              `json:"id"`
 	UtteranceSeq    int32              `json:"utterance_seq"`
 	TextClean       string             `json:"text_clean"`
+	SourceSpeechUrl string             `json:"source_speech_url"`
 	SpeakerLabelRaw string             `json:"speaker_label_raw"`
 	StartedAt       pgtype.Timestamptz `json:"started_at"`
+	DurationSeconds *int32             `json:"duration_seconds"`
 	SessionDayID    int64              `json:"session_day_id"`
 	AgendaItemID    *int64             `json:"agenda_item_id"`
 	MemberID        *int64             `json:"member_id"`
@@ -73,8 +77,10 @@ func (q *Queries) GetAllUtterancesForSession(ctx context.Context, arg GetAllUtte
 			&i.ID,
 			&i.UtteranceSeq,
 			&i.TextClean,
+			&i.SourceSpeechUrl,
 			&i.SpeakerLabelRaw,
 			&i.StartedAt,
+			&i.DurationSeconds,
 			&i.SessionDayID,
 			&i.AgendaItemID,
 			&i.MemberID,

@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 
 PARSER_VERSION = "psp-ingest-v1"
@@ -80,6 +80,25 @@ def parse_vote_g(url: str) -> int | None:
     if not m:
         return None
     return int(m.group(1))
+
+
+def make_agenda_anchor(agenda_number: int | None, title: str) -> str:
+    if agenda_number and agenda_number > 0:
+        return f"agenda-{agenda_number}"
+    normalized = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    return f"agenda-0-{normalized or 'procedural'}"
+
+
+def normalize_vote_title(raw_title: str, agenda_title: str | None) -> str:
+    raw_title = normalize_ws(raw_title)
+    agenda_title = normalize_ws(agenda_title or "")
+    if not raw_title:
+        return agenda_title
+    if not agenda_title:
+        return raw_title
+    if re.match(r"^\d+\.\s+", agenda_title):
+        agenda_title = re.sub(r"^\d+\.\s+", "", agenda_title)
+    return agenda_title if agenda_title.startswith(raw_title) else raw_title
 
 
 def parse_cz_datetime_to_iso(raw: str) -> str | None:
@@ -165,8 +184,80 @@ def extract_member_ids_from_roster(soup: BeautifulSoup) -> list[int]:
     return sorted(member_ids)
 
 
-def extract_members_from_directory_table(soup: BeautifulSoup, directory_url: str) -> dict[int, dict]:
+def extract_members_from_directory_table(
+    soup: BeautifulSoup, directory_url: str, term_number: int
+) -> tuple[dict[int, dict], list[dict], list[dict], list[dict]]:
     members: dict[int, dict] = {}
+    organizations_by_id: dict[int, dict] = {}
+    memberships: list[dict] = []
+    organization_types: dict[str, dict] = {
+        "committee": {
+            "psp_type_id": -1,
+            "parent_psp_type_id": None,
+            "name_cs": "Výbor",
+            "name_en": "Committee",
+            "general_type_key": "committee",
+            "priority": 10,
+            "source_url": directory_url,
+        },
+        "commission": {
+            "psp_type_id": -2,
+            "parent_psp_type_id": None,
+            "name_cs": "Komise",
+            "name_en": "Commission",
+            "general_type_key": "commission",
+            "priority": 20,
+            "source_url": directory_url,
+        },
+        "delegation": {
+            "psp_type_id": -3,
+            "parent_psp_type_id": None,
+            "name_cs": "Delegace",
+            "name_en": "Delegation",
+            "general_type_key": "delegation",
+            "priority": 30,
+            "source_url": directory_url,
+        },
+    }
+
+    def collect_orgs(cell: Tag, org_kind: str, member_id: int) -> None:
+        type_meta = organization_types[org_kind]
+        for org_link in cell.find_all("a"):
+            href = org_link.get("href", "")
+            org_id_match = re.search(r"id=(\d+)", href)
+            if not org_id_match:
+                continue
+            org_id = int(org_id_match.group(1))
+            title = normalize_ws(org_link.get("title") or org_link.get_text(" "))
+            abbr = normalize_ws(org_link.get_text(" ")) or None
+            if not title:
+                continue
+            organizations_by_id[org_id] = {
+                "psp_org_id": org_id,
+                "parent_psp_org_id": None,
+                "psp_type_id": type_meta["psp_type_id"],
+                "term_number": term_number,
+                "abbreviation": abbr,
+                "name_cs": title,
+                "name_en": None,
+                "start_date": None,
+                "end_date": None,
+                "priority": type_meta["priority"],
+                "is_base_membership_only": False,
+                "source_url": urljoin(directory_url, href),
+            }
+            memberships.append(
+                {
+                    "member_psp_person_id": member_id,
+                    "psp_org_id": org_id,
+                    "valid_from": None,
+                    "valid_to": None,
+                    "mandate_from": None,
+                    "mandate_to": None,
+                    "source_url": directory_url,
+                }
+            )
+
     for link in soup.select('a[href*="detail.sqw?id="]'):
         member_id = parse_psp_person_id(link.get("href", ""))
         row = link.find_parent("tr")
@@ -186,7 +277,14 @@ def extract_members_from_directory_table(soup: BeautifulSoup, directory_url: str
             "profile_url": urljoin(directory_url, link.get("href", "")),
         }
 
-    return members
+        if len(data_cells) >= 3:
+            collect_orgs(data_cells[2], "committee", member_id)
+        if len(data_cells) >= 4:
+            collect_orgs(data_cells[3], "commission", member_id)
+        if len(data_cells) >= 5:
+            collect_orgs(data_cells[4], "delegation", member_id)
+
+    return members, list(organization_types.values()), list(organizations_by_id.values()), memberships
 
 
 def merge_member_directory_data(member: dict, directory_entry: dict) -> dict:
@@ -310,7 +408,9 @@ def scrape_member_roster(term_number: int, source_root_url: str) -> dict:
     directory_url = f"{root}/sqw/snem.sqw?P1=0&P2=0"
     directory_html = scraper.fetch_html(directory_url)
     directory_soup = BeautifulSoup(directory_html, "html.parser")
-    directory_members = extract_members_from_directory_table(directory_soup, directory_url)
+    directory_members, organization_types, organizations, organization_memberships = extract_members_from_directory_table(
+        directory_soup, directory_url, term_number
+    )
 
     for member_id, directory_entry in directory_members.items():
         profile_url = directory_entry.get("profile_url") or f"{root}/sqw/detail.sqw?id={member_id}&o={term_number}&l=cz"
@@ -369,9 +469,15 @@ def scrape_member_roster(term_number: int, source_root_url: str) -> dict:
         "session_days": [],
         "agenda_items": [],
         "day_agenda_refs": [],
+        "speech_agenda_refs": [],
         "members": list(members.values()),
         "member_affiliations": member_affiliations,
         "member_seats": member_seats,
+        "organization_types": organization_types,
+        "organizations": organizations,
+        "organization_functions": [],
+        "member_organization_memberships": organization_memberships,
+        "member_organization_functions": [],
         "utterances": [],
         "agenda_chunks": [],
         "votes": [],
@@ -379,6 +485,145 @@ def scrape_member_roster(term_number: int, source_root_url: str) -> dict:
         "vote_ballots": [],
         "pages": scraper.pages,
     }
+
+
+def collect_votes(
+    scraper: "Scraper", term_number: int, session_number: int, base: str
+) -> tuple[list[dict], list[dict], list[dict], dict[int, dict], list[dict], list[dict]]:
+    vote_list_url = f"{urlparse(base).scheme}://{urlparse(base).netloc}/sqw/phlasa.sqw?o={term_number}&s={session_number}&pg=1"
+    vote_list_html = scraper.fetch_html(vote_list_url)
+    vote_list_soup = BeautifulSoup(vote_list_html, "html.parser")
+
+    votes: list[dict] = []
+    vote_totals: list[dict] = []
+    vote_ballots: list[dict] = []
+    agenda_items_by_anchor: dict[str, dict] = {}
+    members: dict[int, dict] = {}
+    member_affiliations: list[dict] = []
+
+    for row in vote_list_soup.select("table tr"):
+        cols = row.find_all("td")
+        if len(cols) < 6:
+            continue
+        vote_link = cols[1].find("a", href=re.compile(r"hlasy\.sqw\?g=\d+"))
+        if not vote_link:
+            continue
+        rollcall_url = urljoin(vote_list_url, vote_link.get("href", ""))
+        g = parse_vote_g(rollcall_url)
+        if g is None:
+            continue
+
+        vote_no = int(normalize_ws(vote_link.get_text()))
+        agenda_number_raw = normalize_ws(cols[2].get_text(" "))
+        agenda_number = int(agenda_number_raw) if agenda_number_raw.isdigit() else 0
+        title = normalize_ws(cols[3].get_text(" "))
+        voted_at = parse_cz_datetime_to_iso(normalize_ws(cols[4].get_text(" ")))
+        result_label = normalize_ws(cols[5].get_text(" "))
+        agenda_anchor = make_agenda_anchor(agenda_number, title)
+
+        if agenda_anchor not in agenda_items_by_anchor:
+            agenda_items_by_anchor[agenda_anchor] = {
+                "agenda_number": agenda_number,
+                "title": title,
+                "is_procedural": agenda_number == 0,
+                "source_anchor": agenda_anchor,
+                "source_url": vote_list_url,
+            }
+
+        votes.append(
+            {
+                "psp_vote_id_g": g,
+                "vote_number_in_session": vote_no,
+                "agenda_source_anchor": agenda_anchor,
+                "title": title,
+                "title_raw": title,
+                "voted_at": voted_at,
+                "result_label": result_label,
+                "result_passed": "přijat" in result_label.lower() or "schválen" in result_label.lower(),
+                "source_vote_list_url": vote_list_url,
+                "source_rollcall_url": rollcall_url,
+            }
+        )
+
+        roll_html = scraper.fetch_html(rollcall_url)
+        roll_soup = BeautifulSoup(roll_html, "html.parser")
+        roll_text = normalize_ws(roll_soup.get_text(" "))
+        present = re.search(r"Přítomno:\s*(\d+)", roll_text)
+        needed = re.search(r"Je třeba:\s*(\d+)", roll_text)
+        yes = re.search(r"Ano:\s*(\d+)", roll_text)
+        no = re.search(r"Ne:\s*(\d+)", roll_text)
+        abstain = re.search(r"Zdržel se:\s*(\d+)", roll_text)
+        excused = re.search(r"Omluven:\s*(\d+)", roll_text)
+        not_logged = re.search(r"Nepřihlášen:\s*(\d+)", roll_text)
+        vote_totals.append(
+            {
+                "psp_vote_id_g": g,
+                "present_count": int(present.group(1)) if present else None,
+                "needed_count": int(needed.group(1)) if needed else None,
+                "yes_count": int(yes.group(1)) if yes else None,
+                "no_count": int(no.group(1)) if no else None,
+                "abstain_count": int(abstain.group(1)) if abstain else None,
+                "excused_count": int(excused.group(1)) if excused else None,
+                "not_logged_count": int(not_logged.group(1)) if not_logged else None,
+            }
+        )
+
+        for h2 in roll_soup.find_all("h2"):
+            heading = normalize_ws(h2.get_text(" "))
+            if "(" not in heading:
+                continue
+            club_name = normalize_party_label(heading.split("(")[0].strip())
+            ul = h2.find_next_sibling("ul")
+            if not ul:
+                continue
+            for li in ul.find_all("li"):
+                li_text = normalize_ws(li.get_text(" "))
+                m_code = re.match(r"^([ANZM0])\s+", li_text)
+                ballot_code = m_code.group(1) if m_code else ""
+                person_link = li.find("a", href=re.compile(r"detail\.sqw\?id=\d+"))
+                if not person_link:
+                    continue
+                member_id = parse_psp_person_id(person_link.get("href", ""))
+                if member_id is None:
+                    continue
+                member_name = normalize_ws(person_link.get_text(" "))
+                members.setdefault(
+                    member_id,
+                    {
+                        "psp_person_id": member_id,
+                        "full_name": member_name,
+                        "titles_prefix": None,
+                        "titles_suffix": None,
+                        "birth_date": None,
+                        "electoral_region": None,
+                        "candidate_party": club_name,
+                        "profile_url": urljoin(vote_list_url, person_link.get("href", "")),
+                    },
+                )
+                if club_name:
+                    member_affiliations.append(
+                        {
+                            "member_psp_person_id": member_id,
+                            "affiliation_type": "club",
+                            "affiliation_name": club_name,
+                            "valid_from": None,
+                            "valid_to": None,
+                            "source_url": rollcall_url,
+                        }
+                    )
+                vote_ballots.append(
+                    {
+                        "psp_vote_id_g": g,
+                        "member_psp_person_id": member_id,
+                        "member_name": member_name,
+                        "club_name_at_vote": club_name,
+                        "ballot_code": ballot_code,
+                        "ballot_label": li_text,
+                        "source_url": rollcall_url,
+                    }
+                )
+
+    return votes, vote_totals, vote_ballots, members, member_affiliations, list(agenda_items_by_anchor.values())
 
 
 class Scraper:
@@ -449,6 +694,157 @@ def find_base_stenprot_url(source_root_url: str) -> str:
     if "/eknih/" in source_root_url:
         return source_root_url.rstrip("/")
     return source_root_url.rstrip("/") + "/eknih/2025ps/stenprot"
+
+
+def parse_session_boundary_timestamp(day_date: str | None, text: str, is_start: bool) -> str | None:
+    if not day_date:
+        return None
+    pattern = r"Schůze zahájena v\s*(\d{1,2})\.(\d{2})\s*hodin" if is_start else r"Schůze skončila v\s*(\d{1,2})\.(\d{2})\s*hodin"
+    match = re.search(pattern, text)
+    if not match:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(2))
+    return f"{day_date}T{hour:02d}:{minute:02d}:00"
+
+
+def collect_session_day_structure(
+    scraper: "Scraper", term_number: int, session_number: int, base: str
+) -> tuple[str, str | None, str | None, list[dict], list[dict], list[dict], list[dict]]:
+    session_url = f"{base}/{session_number:03d}schuz/index.htm"
+    session_index_html = scraper.fetch_html(session_url)
+    if not session_index_html:
+        raise RuntimeError(f"Unable to fetch session page: {session_url}")
+    session_soup = BeautifulSoup(session_index_html, "html.parser")
+
+    day_links: list[str] = []
+    for a in session_soup.select("a[href]"):
+        href = a.get("href", "")
+        if re.match(r"^\d+-\d+\.html$", href):
+            day_links.append(urljoin(session_url, href))
+    day_links = list(dict.fromkeys(day_links))
+
+    session_days: list[dict] = []
+    agenda_items_by_anchor: dict[str, dict] = {}
+    day_agenda_refs: list[dict] = []
+    speech_agenda_refs: list[dict] = []
+    seen_speech_refs: set[tuple[str, str]] = set()
+    session_started_at = None
+    session_ended_at = None
+
+    for day_order, day_url in enumerate(day_links, start=1):
+        day_html = scraper.fetch_html(day_url)
+        if not day_html:
+            continue
+        day_soup = BeautifulSoup(day_html, "html.parser")
+
+        day_date = None
+        h1 = day_soup.find("h1")
+        if h1:
+            match = re.search(r"(\d{1,2}\.\s*\w+\s*\d{4})", normalize_ws(h1.get_text(" ")))
+            if match:
+                day_date = parse_long_cz_date_to_iso(match.group(1))
+        day_text = normalize_ws(day_soup.get_text(" "))
+        day_started_at = parse_session_boundary_timestamp(day_date, day_text, True)
+        day_ended_at = parse_session_boundary_timestamp(day_date, day_text, False)
+        if day_started_at and (session_started_at is None or day_started_at < session_started_at):
+            session_started_at = day_started_at
+        if day_ended_at and (session_ended_at is None or day_ended_at > session_ended_at):
+            session_ended_at = day_ended_at
+        session_days.append({"source_url": day_url, "day_order": day_order, "day_date": day_date})
+
+        main_content = day_soup.select_one("#main-content") or day_soup
+        section_starts = [
+            tag
+            for tag in main_content.find_all("a", id=re.compile(r"^q\d+$"))
+            if not normalize_ws(tag.get("href", ""))
+        ]
+        sequence_in_day = 0
+
+        for idx, start in enumerate(section_starts):
+            next_start = section_starts[idx + 1] if idx + 1 < len(section_starts) else None
+            q_anchor = start.get("id", "")
+            if not q_anchor:
+                continue
+
+            title = ""
+            source_url = day_url
+            speech_urls: list[str] = []
+            node = start.next_sibling
+            while node and node != next_start:
+                if isinstance(node, Tag):
+                    if node.name == "b" and not title:
+                        title = normalize_ws(node.get_text(" "))
+                    elif node.name == "div" and "media-links" in (node.get("class") or []):
+                        chunk_link = node.find("a", href=True)
+                        if chunk_link:
+                            source_url = urljoin(day_url, chunk_link.get("href", ""))
+                    elif node.name == "a":
+                        href = node.get("href", "")
+                        if re.fullmatch(r"#q\d+", href) and not title:
+                            title = normalize_ws(node.get_text(" "))
+                        elif re.search(r"s\d+\.htm(?:#r\d+)?$", href):
+                            speech_urls.append(urljoin(day_url, href))
+                node = node.next_sibling
+
+            title = title or "Průběh schůze"
+            number_match = re.match(r"^(\d+)\.\s*(.+)$", title)
+            agenda_number = int(number_match.group(1)) if number_match else 0
+            agenda_anchor = make_agenda_anchor(agenda_number, title)
+
+            if agenda_anchor not in agenda_items_by_anchor:
+                agenda_items_by_anchor[agenda_anchor] = {
+                    "source_anchor": agenda_anchor,
+                    "source_url": source_url,
+                    "agenda_number": agenda_number,
+                    "title": title,
+                    "is_procedural": agenda_number == 0,
+                }
+
+            sequence_in_day += 1
+            day_agenda_refs.append(
+                {
+                    "q_anchor": q_anchor,
+                    "source_url": day_url,
+                    "sequence_in_day": sequence_in_day,
+                    "agenda_source_anchor": agenda_anchor,
+                }
+            )
+
+            for speech_url in speech_urls:
+                ref_key = (day_url, speech_url)
+                if ref_key in seen_speech_refs:
+                    continue
+                seen_speech_refs.add(ref_key)
+                speech_agenda_refs.append(
+                    {
+                        "day_url": day_url,
+                        "source_speech_url": speech_url,
+                        "agenda_source_anchor": agenda_anchor,
+                    }
+                )
+
+    return (
+        session_url,
+        session_started_at,
+        session_ended_at,
+        session_days,
+        list(agenda_items_by_anchor.values()),
+        day_agenda_refs,
+        speech_agenda_refs,
+    )
+
+
+def apply_vote_title_normalization(votes: list[dict], agenda_items: list[dict]) -> None:
+    agenda_by_anchor = {item.get("source_anchor"): item for item in agenda_items if item.get("source_anchor")}
+    for vote in votes:
+        raw_title = normalize_ws(vote.get("title_raw") or vote.get("title") or "")
+        anchor = vote.get("agenda_source_anchor")
+        agenda_title = None
+        if anchor in agenda_by_anchor:
+            agenda_title = agenda_by_anchor[anchor].get("title")
+        vote["title_raw"] = raw_title
+        vote["title"] = normalize_vote_title(raw_title, agenda_title)
 
 
 def scrape_session(term_number: int, session_number: int, source_root_url: str) -> dict:
@@ -619,92 +1015,19 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
                     }
                 )
 
-    vote_list_url = f"{urlparse(base).scheme}://{urlparse(base).netloc}/sqw/phlasa.sqw?o={term_number}&s={session_number}&pg=1"
-    vote_list_html = scraper.fetch_html(vote_list_url)
-    vote_list_soup = BeautifulSoup(vote_list_html, "html.parser")
-    for row in vote_list_soup.select("table tr"):
-        cols = row.find_all("td")
-        if len(cols) < 6:
-            continue
-        vote_link = cols[1].find("a", href=re.compile(r"hlasy\.sqw\?g=\d+"))
-        if not vote_link:
-            continue
-        rollcall_url = urljoin(vote_list_url, vote_link.get("href", ""))
-        g = parse_vote_g(rollcall_url)
-        if g is None:
-            continue
-        vote_no = int(normalize_ws(vote_link.get_text()))
-        title = normalize_ws(cols[3].get_text(" "))
-        voted_at = parse_cz_datetime_to_iso(normalize_ws(cols[4].get_text(" ")))
-        result_label = normalize_ws(cols[5].get_text(" "))
-        votes.append(
-            {
-                "psp_vote_id_g": g,
-                "vote_number_in_session": vote_no,
-                "agenda_source_anchor": None,
-                "title": title,
-                "voted_at": voted_at,
-                "result_label": result_label,
-                "result_passed": "přijat" in result_label.lower(),
-                "source_vote_list_url": vote_list_url,
-                "source_rollcall_url": rollcall_url,
-            }
-        )
-
-        roll_html = scraper.fetch_html(rollcall_url)
-        roll_soup = BeautifulSoup(roll_html, "html.parser")
-        roll_text = normalize_ws(roll_soup.get_text(" "))
-        present = re.search(r"Přítomno:\s*(\d+)", roll_text)
-        needed = re.search(r"Je třeba:\s*(\d+)", roll_text)
-        yes = re.search(r"Ano:\s*(\d+)", roll_text)
-        no = re.search(r"Ne:\s*(\d+)", roll_text)
-        abstain = re.search(r"Zdržel se:\s*(\d+)", roll_text)
-        excused = re.search(r"Omluven:\s*(\d+)", roll_text)
-        not_logged = re.search(r"Nepřihlášen:\s*(\d+)", roll_text)
-        vote_totals.append(
-            {
-                "psp_vote_id_g": g,
-                "present_count": int(present.group(1)) if present else None,
-                "needed_count": int(needed.group(1)) if needed else None,
-                "yes_count": int(yes.group(1)) if yes else None,
-                "no_count": int(no.group(1)) if no else None,
-                "abstain_count": int(abstain.group(1)) if abstain else None,
-                "excused_count": int(excused.group(1)) if excused else None,
-                "not_logged_count": int(not_logged.group(1)) if not_logged else None,
-            }
-        )
-
-        for h2 in roll_soup.find_all("h2"):
-            heading = normalize_ws(h2.get_text(" "))
-            if "(" not in heading:
-                continue
-            club_name = normalize_party_label(heading.split("(")[0].strip())
-            ul = h2.find_next_sibling("ul")
-            if not ul:
-                continue
-            for li in ul.find_all("li"):
-                li_text = normalize_ws(li.get_text(" "))
-                m_code = re.match(r"^([ANZM0])\s+", li_text)
-                ballot_code = m_code.group(1) if m_code else ""
-                person_link = li.find("a", href=re.compile(r"detail\.sqw\?id=\d+"))
-                if not person_link:
-                    continue
-                member_id = parse_psp_person_id(person_link.get("href", ""))
-                if member_id is None:
-                    continue
-                member_name = normalize_ws(person_link.get_text(" "))
-                members.setdefault(member_id, {"psp_person_id": member_id})
-                vote_ballots.append(
-                    {
-                        "psp_vote_id_g": g,
-                        "member_psp_person_id": member_id,
-                        "member_name": member_name,
-                        "club_name_at_vote": club_name,
-                        "ballot_code": ballot_code,
-                        "ballot_label": li_text,
-                        "source_url": rollcall_url,
-                    }
-                )
+    scraped_votes, scraped_vote_totals, scraped_vote_ballots, vote_members, vote_member_affiliations, vote_agenda_items = collect_votes(
+        scraper, term_number, session_number, base
+    )
+    votes.extend(scraped_votes)
+    vote_totals.extend(scraped_vote_totals)
+    vote_ballots.extend(scraped_vote_ballots)
+    member_affiliations.extend(vote_member_affiliations)
+    for agenda_item in vote_agenda_items:
+        if not any(item.get("source_anchor") == agenda_item.get("source_anchor") for item in agenda_items):
+            agenda_items.append(agenda_item)
+    apply_vote_title_normalization(votes, agenda_items)
+    for member_id, member in vote_members.items():
+        members.setdefault(member_id, member)
 
     print(f"[scraper] votes_done votes={len(votes)} ballots={len(vote_ballots)}", flush=True)
 
@@ -750,11 +1073,70 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
         "session_days": session_days,
         "agenda_items": agenda_items,
         "day_agenda_refs": day_agenda_refs,
+        "speech_agenda_refs": [],
         "members": list(members.values()),
         "member_affiliations": member_affiliations,
         "member_seats": member_seats,
+        "organization_types": [],
+        "organizations": [],
+        "organization_functions": [],
+        "member_organization_memberships": [],
+        "member_organization_functions": [],
         "utterances": utterances,
         "agenda_chunks": agenda_chunks,
+        "votes": votes,
+        "vote_totals": vote_totals,
+        "vote_ballots": vote_ballots,
+        "pages": scraper.pages,
+    }
+
+
+def scrape_session_votes(term_number: int, session_number: int, source_root_url: str) -> dict:
+    base = find_base_stenprot_url(source_root_url)
+    scraper = Scraper()
+    session_url, session_started_at, session_ended_at, session_days, day_agenda_items, day_agenda_refs, speech_agenda_refs = collect_session_day_structure(
+        scraper, term_number, session_number, base
+    )
+
+    votes, vote_totals, vote_ballots, members, member_affiliations, vote_agenda_items = collect_votes(
+        scraper, term_number, session_number, base
+    )
+
+    agenda_items_by_anchor = {item["source_anchor"]: item for item in day_agenda_items}
+    for item in vote_agenda_items:
+        agenda_items_by_anchor.setdefault(item["source_anchor"], item)
+    agenda_items = list(agenda_items_by_anchor.values())
+    apply_vote_title_normalization(votes, agenda_items)
+
+    return {
+        "parser_version": PARSER_VERSION,
+        "term": {
+            "term_number": term_number,
+            "label": f"PS {term_number}",
+            "start_date": None,
+            "end_date": None,
+        },
+        "session": {
+            "session_number": session_number,
+            "status": "known",
+            "started_at": session_started_at,
+            "ended_at": session_ended_at,
+            "source_url": session_url,
+        },
+        "session_days": session_days,
+        "agenda_items": agenda_items,
+        "day_agenda_refs": day_agenda_refs,
+        "speech_agenda_refs": speech_agenda_refs,
+        "members": list(members.values()),
+        "member_affiliations": member_affiliations,
+        "member_seats": [],
+        "organization_types": [],
+        "organizations": [],
+        "organization_functions": [],
+        "member_organization_memberships": [],
+        "member_organization_functions": [],
+        "utterances": [],
+        "agenda_chunks": [],
         "votes": votes,
         "vote_totals": vote_totals,
         "vote_ballots": vote_ballots,
@@ -798,6 +1180,8 @@ def main() -> None:
 
     if job_type == "member_roster_scrape":
         dataset = scrape_member_roster(term_number, source_root_url)
+    elif job_type == "session_votes_scrape":
+        dataset = scrape_session_votes(term_number, session_number, source_root_url)
     else:
         dataset = scrape_session(term_number, session_number, source_root_url)
     dataset_path = artifacts_dir / "dataset.json"

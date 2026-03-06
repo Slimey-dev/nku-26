@@ -31,9 +31,9 @@ tasks:
 
   db-generate:
     cmds:
-      - cmd: docker run --rm -v "$PWD:/src" -w /src/apps/api sqlc/sqlc:1.27.0 generate
+      - cmd: docker run --rm -v "$PWD:/src" -w /src/apps/api sqlc/sqlc:1.28.0 generate
         platforms: [linux, darwin]
-      - cmd: docker run --rm -v "%CD%:/src" -w /src/apps/api sqlc/sqlc:1.27.0 generate
+      - cmd: docker run --rm -v "%CD%:/src" -w /src/apps/api sqlc/sqlc:1.28.0 generate
         platforms: [windows]
 
   migrate-up:

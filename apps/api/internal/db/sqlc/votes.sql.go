@@ -179,7 +179,9 @@ SELECT
   v.result_passed,
   v.source_vote_list_url,
   v.source_rollcall_url,
+  a.agenda_number,
   a.title AS agenda_title,
+  vt.present_count,
   vt.yes_count,
   vt.no_count,
   vt.abstain_count,
@@ -209,7 +211,9 @@ type GetVotesBySessionRow struct {
 	ResultPassed        bool               `json:"result_passed"`
 	SourceVoteListUrl   string             `json:"source_vote_list_url"`
 	SourceRollcallUrl   string             `json:"source_rollcall_url"`
+	AgendaNumber        *int32             `json:"agenda_number"`
 	AgendaTitle         *string            `json:"agenda_title"`
+	PresentCount        *int32             `json:"present_count"`
 	YesCount            *int32             `json:"yes_count"`
 	NoCount             *int32             `json:"no_count"`
 	AbstainCount        *int32             `json:"abstain_count"`
@@ -236,7 +240,9 @@ func (q *Queries) GetVotesBySession(ctx context.Context, arg GetVotesBySessionPa
 			&i.ResultPassed,
 			&i.SourceVoteListUrl,
 			&i.SourceRollcallUrl,
+			&i.AgendaNumber,
 			&i.AgendaTitle,
+			&i.PresentCount,
 			&i.YesCount,
 			&i.NoCount,
 			&i.AbstainCount,

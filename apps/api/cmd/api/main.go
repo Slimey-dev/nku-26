@@ -14,6 +14,7 @@ import (
 	"github.com/jakubdolezal/nku-26/internal/httpapi"
 	"github.com/jakubdolezal/nku-26/internal/workflow"
 	"go.temporal.io/api/serviceerror"
+	workflowservice "go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 )
 
@@ -34,6 +35,11 @@ func main() {
 		log.Fatalf("temporal connect: %v", err)
 	}
 	defer temporalClient.Close()
+
+	if err := waitForTemporalNamespace(ctx, temporalClient, cfg.TemporalNamespace); err != nil {
+		log.Fatalf("temporal namespace check: %v", err)
+	}
+
 	temporalWorkers := workflow.NewWorkers(temporalClient, dbStore.Queries, cfg)
 	for _, tw := range temporalWorkers {
 		w := tw // capture
@@ -97,6 +103,36 @@ func startTemporalWorkerWithRetry(ctx context.Context, start func() error) error
 		}
 
 		log.Printf("temporal worker start retry: %v", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func waitForTemporalNamespace(ctx context.Context, c client.Client, namespace string) error {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_, err := c.WorkflowService().DescribeNamespace(reqCtx, &workflowservice.DescribeNamespaceRequest{
+			Namespace: namespace,
+		})
+		cancel()
+
+		if err == nil {
+			return nil
+		}
+
+		var nsNotFound *serviceerror.NamespaceNotFound
+		var unavailable *serviceerror.Unavailable
+		if !errors.As(err, &nsNotFound) && !errors.As(err, &unavailable) {
+			return err
+		}
+
+		log.Printf("temporal namespace wait retry (%s): %v", namespace, err)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
