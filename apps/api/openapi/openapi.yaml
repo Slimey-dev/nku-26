@@ -374,6 +374,25 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CreateFactCheckResponse"
+  /v1/enrich/summaries/{summaryId}:
+    post:
+      operationId: postV1EnrichSummariesSummaryId
+      parameters:
+        - in: path
+          name: summaryId
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "202":
+          description: accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateSummaryRunResponse"
+        "404":
+          description: summary not found
   /v1/summarize/sessions/{sessionNumber}:
     post:
       operationId: postV1SummarizeSessionsSessionNumber

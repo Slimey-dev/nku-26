@@ -15,6 +15,7 @@ import { AdminSummarizePage } from "./pages/AdminSummarize";
 import { SessionTranscriptBrowserPage } from "./pages/SessionTranscriptBrowser";
 import { MemberSeatMapPage } from "./pages/MemberSeatMap";
 import { MemberScrapePage } from "./pages/MemberScrape";
+import { AdminEnrichPage } from "./pages/AdminEnrich";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -39,6 +40,9 @@ function Layout() {
           </Link>
           <Link to="/admin/summarize" className="text-accent">
             Summarize
+          </Link>
+          <Link to="/admin/enrich" className="text-accent">
+            Enrich
           </Link>
           <Link to="/sessions" className="text-accent">
             Transcripts
@@ -107,6 +111,11 @@ const memberScrapeRoute = createRoute({
   path: "/admin/member-scrape",
   component: MemberScrapePage,
 });
+const adminEnrichRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/enrich",
+  component: AdminEnrichPage,
+});
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
@@ -117,6 +126,7 @@ const routeTree = rootRoute.addChildren([
   sessionsRoute,
   seatsRoute,
   memberScrapeRoute,
+  adminEnrichRoute,
 ]);
 const router = createRouter({ routeTree });
 

@@ -48,7 +48,7 @@ func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string
 				script = "/app/src/fact_check.py"
 			case "dataset_lookup":
 				script = "/app/src/dataset_lookup.py"
-			case "summarize_session":
+			case "summarize_session", "enrich_summary":
 				script = "/app/src/cli.py"
 			}
 		}
