@@ -9,6 +9,12 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
 
   temporal:
     image: temporalio/auto-setup:1.25.1
@@ -52,6 +58,12 @@ services:
       - temporal
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/readyz"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
 
   jobs-base:
     image: nku26-jobs:local
