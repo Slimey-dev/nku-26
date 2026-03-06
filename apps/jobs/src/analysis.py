@@ -457,6 +457,7 @@ def scrape_member_roster(term_number: int, source_root_url: str) -> dict:
         "session_days": [],
         "agenda_items": [],
         "day_agenda_refs": [],
+        "speech_agenda_refs": [],
         "members": list(members.values()),
         "member_affiliations": member_affiliations,
         "member_seats": member_seats,
@@ -680,6 +681,145 @@ def find_base_stenprot_url(source_root_url: str) -> str:
     if "/eknih/" in source_root_url:
         return source_root_url.rstrip("/")
     return source_root_url.rstrip("/") + "/eknih/2025ps/stenprot"
+
+
+def parse_session_boundary_timestamp(day_date: str | None, text: str, is_start: bool) -> str | None:
+    if not day_date:
+        return None
+    pattern = r"Schůze zahájena v\s*(\d{1,2})\.(\d{2})\s*hodin" if is_start else r"Schůze skončila v\s*(\d{1,2})\.(\d{2})\s*hodin"
+    match = re.search(pattern, text)
+    if not match:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(2))
+    return f"{day_date}T{hour:02d}:{minute:02d}:00"
+
+
+def collect_session_day_structure(
+    scraper: "Scraper", term_number: int, session_number: int, base: str
+) -> tuple[str, str | None, str | None, list[dict], list[dict], list[dict], list[dict]]:
+    session_url = f"{base}/{session_number:03d}schuz/index.htm"
+    session_index_html = scraper.fetch_html(session_url)
+    if not session_index_html:
+        raise RuntimeError(f"Unable to fetch session page: {session_url}")
+    session_soup = BeautifulSoup(session_index_html, "html.parser")
+
+    day_links: list[str] = []
+    for a in session_soup.select("a[href]"):
+        href = a.get("href", "")
+        if re.match(r"^\d+-\d+\.html$", href):
+            day_links.append(urljoin(session_url, href))
+    day_links = list(dict.fromkeys(day_links))
+
+    session_days: list[dict] = []
+    agenda_items_by_anchor: dict[str, dict] = {}
+    day_agenda_refs: list[dict] = []
+    speech_agenda_refs: list[dict] = []
+    seen_speech_refs: set[tuple[str, str]] = set()
+    session_started_at = None
+    session_ended_at = None
+
+    for day_order, day_url in enumerate(day_links, start=1):
+        day_html = scraper.fetch_html(day_url)
+        if not day_html:
+            continue
+        day_soup = BeautifulSoup(day_html, "html.parser")
+
+        day_date = None
+        h1 = day_soup.find("h1")
+        if h1:
+            match = re.search(r"(\d{1,2}\.\s*\w+\s*\d{4})", normalize_ws(h1.get_text(" ")))
+            if match:
+                day_date = parse_long_cz_date_to_iso(match.group(1))
+        day_text = normalize_ws(day_soup.get_text(" "))
+        day_started_at = parse_session_boundary_timestamp(day_date, day_text, True)
+        day_ended_at = parse_session_boundary_timestamp(day_date, day_text, False)
+        if day_started_at and (session_started_at is None or day_started_at < session_started_at):
+            session_started_at = day_started_at
+        if day_ended_at and (session_ended_at is None or day_ended_at > session_ended_at):
+            session_ended_at = day_ended_at
+        session_days.append({"source_url": day_url, "day_order": day_order, "day_date": day_date})
+
+        main_content = day_soup.select_one("#main-content") or day_soup
+        section_starts = [
+            tag
+            for tag in main_content.find_all("a", id=re.compile(r"^q\d+$"))
+            if not normalize_ws(tag.get("href", ""))
+        ]
+        sequence_in_day = 0
+
+        for idx, start in enumerate(section_starts):
+            next_start = section_starts[idx + 1] if idx + 1 < len(section_starts) else None
+            q_anchor = start.get("id", "")
+            if not q_anchor:
+                continue
+
+            title = ""
+            source_url = day_url
+            speech_urls: list[str] = []
+            node = start.next_sibling
+            while node and node != next_start:
+                if isinstance(node, Tag):
+                    if node.name == "b" and not title:
+                        title = normalize_ws(node.get_text(" "))
+                    elif node.name == "div" and "media-links" in (node.get("class") or []):
+                        chunk_link = node.find("a", href=True)
+                        if chunk_link:
+                            source_url = urljoin(day_url, chunk_link.get("href", ""))
+                    elif node.name == "a":
+                        href = node.get("href", "")
+                        if re.fullmatch(r"#q\d+", href) and not title:
+                            title = normalize_ws(node.get_text(" "))
+                        elif re.search(r"s\d+\.htm(?:#r\d+)?$", href):
+                            speech_urls.append(urljoin(day_url, href))
+                node = node.next_sibling
+
+            title = title or "Průběh schůze"
+            number_match = re.match(r"^(\d+)\.\s*(.+)$", title)
+            agenda_number = int(number_match.group(1)) if number_match else 0
+            agenda_anchor = make_agenda_anchor(agenda_number, title)
+
+            if agenda_anchor not in agenda_items_by_anchor:
+                agenda_items_by_anchor[agenda_anchor] = {
+                    "source_anchor": agenda_anchor,
+                    "source_url": source_url,
+                    "agenda_number": agenda_number,
+                    "title": title,
+                    "is_procedural": agenda_number == 0,
+                }
+
+            sequence_in_day += 1
+            day_agenda_refs.append(
+                {
+                    "q_anchor": q_anchor,
+                    "source_url": day_url,
+                    "sequence_in_day": sequence_in_day,
+                    "agenda_source_anchor": agenda_anchor,
+                }
+            )
+
+            for speech_url in speech_urls:
+                ref_key = (day_url, speech_url)
+                if ref_key in seen_speech_refs:
+                    continue
+                seen_speech_refs.add(ref_key)
+                speech_agenda_refs.append(
+                    {
+                        "day_url": day_url,
+                        "source_speech_url": speech_url,
+                        "agenda_source_anchor": agenda_anchor,
+                    }
+                )
+
+    return (
+        session_url,
+        session_started_at,
+        session_ended_at,
+        session_days,
+        list(agenda_items_by_anchor.values()),
+        day_agenda_refs,
+        speech_agenda_refs,
+    )
 
 
 def scrape_session(term_number: int, session_number: int, source_root_url: str) -> dict:
@@ -907,6 +1047,7 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
         "session_days": session_days,
         "agenda_items": agenda_items,
         "day_agenda_refs": day_agenda_refs,
+        "speech_agenda_refs": [],
         "members": list(members.values()),
         "member_affiliations": member_affiliations,
         "member_seats": member_seats,
@@ -925,14 +1066,19 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
 
 
 def scrape_session_votes(term_number: int, session_number: int, source_root_url: str) -> dict:
-    base = source_root_url.rstrip("/")
+    base = find_base_stenprot_url(source_root_url)
     scraper = Scraper()
-    root = f"{urlparse(base).scheme}://{urlparse(base).netloc}"
-    session_url = f"{root}/eknih/{'2025ps' if term_number == 10 else '2021ps'}/stenprot/{session_number:03d}schuz/"
-
-    votes, vote_totals, vote_ballots, members, member_affiliations, agenda_items = collect_votes(
+    session_url, session_started_at, session_ended_at, session_days, day_agenda_items, day_agenda_refs, speech_agenda_refs = collect_session_day_structure(
         scraper, term_number, session_number, base
     )
+
+    votes, vote_totals, vote_ballots, members, member_affiliations, vote_agenda_items = collect_votes(
+        scraper, term_number, session_number, base
+    )
+
+    agenda_items_by_anchor = {item["source_anchor"]: item for item in day_agenda_items}
+    for item in vote_agenda_items:
+        agenda_items_by_anchor.setdefault(item["source_anchor"], item)
 
     return {
         "parser_version": PARSER_VERSION,
@@ -945,11 +1091,14 @@ def scrape_session_votes(term_number: int, session_number: int, source_root_url:
         "session": {
             "session_number": session_number,
             "status": "known",
+            "started_at": session_started_at,
+            "ended_at": session_ended_at,
             "source_url": session_url,
         },
-        "session_days": [],
-        "agenda_items": agenda_items,
-        "day_agenda_refs": [],
+        "session_days": session_days,
+        "agenda_items": list(agenda_items_by_anchor.values()),
+        "day_agenda_refs": day_agenda_refs,
+        "speech_agenda_refs": speech_agenda_refs,
         "members": list(members.values()),
         "member_affiliations": member_affiliations,
         "member_seats": [],

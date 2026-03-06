@@ -96,6 +96,32 @@ func (q *Queries) GetSessionByTermAndNumber(ctx context.Context, arg GetSessionB
 	return i, err
 }
 
+const linkUtterancesToAgendaBySpeechURL = `-- name: LinkUtterancesToAgendaBySpeechURL :exec
+UPDATE utterances
+SET
+  agenda_item_id = $2,
+  last_seen_run_id = $3
+WHERE session_day_id = $1
+  AND split_part(source_speech_url, '#', 1) = split_part($4, '#', 1)
+`
+
+type LinkUtterancesToAgendaBySpeechURLParams struct {
+	SessionDayID  int64  `json:"session_day_id"`
+	AgendaItemID  *int64 `json:"agenda_item_id"`
+	LastSeenRunID string `json:"last_seen_run_id"`
+	SplitPart     string `json:"split_part"`
+}
+
+func (q *Queries) LinkUtterancesToAgendaBySpeechURL(ctx context.Context, arg LinkUtterancesToAgendaBySpeechURLParams) error {
+	_, err := q.db.Exec(ctx, linkUtterancesToAgendaBySpeechURL,
+		arg.SessionDayID,
+		arg.AgendaItemID,
+		arg.LastSeenRunID,
+		arg.SplitPart,
+	)
+	return err
+}
+
 const listVoteIDsBySession = `-- name: ListVoteIDsBySession :many
 SELECT id, psp_vote_id_g
 FROM votes

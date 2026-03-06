@@ -111,7 +111,7 @@ Deliverables:
 
 ### After `poslanci`
 
-- [~] improve structured session/steno/vote linkage
+- [x] improve structured session/steno/vote linkage
 - [x] define public `jednani` OpenAPI schema
 - [x] build `jednani` read queries and endpoint
 
@@ -121,7 +121,8 @@ Deliverables:
 - `poslanci` is live and populated from PSP roster/org data
 - `jednani` is live with session transcript output from Hlídač-backed ingest
 - PSP vote list import is now wired into session ingest, so `jednani.hlasovani` is populated
-- the next main gap is utterance-to-agenda linkage and session timing quality
+- PSP day pages now enrich `jednani` with utterance-to-agenda linkage and session start/end timing
+- the next main gap is mostly vote-title quality when PSP vote list labels are abbreviated/truncated at source
 
 ## Implementation Notes
 

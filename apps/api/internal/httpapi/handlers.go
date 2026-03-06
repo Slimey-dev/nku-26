@@ -719,6 +719,12 @@ func (h *Handler) buildOpenDataSession(ctx context.Context, termNumber, sessionN
 
 	var startTime string
 	var endTime string
+	if session.StartedAt.Valid {
+		startTime = session.StartedAt.Time.Format("15:04")
+	}
+	if session.EndedAt.Valid {
+		endTime = session.EndedAt.Time.Format("15:04")
+	}
 	uniqueTimes := map[string]struct{}{}
 	for _, utterance := range utterances {
 		if !utterance.StartedAt.Valid {
@@ -726,10 +732,10 @@ func (h *Handler) buildOpenDataSession(ctx context.Context, termNumber, sessionN
 		}
 		formatted := utterance.StartedAt.Time.Format("15:04")
 		uniqueTimes[formatted] = struct{}{}
-		if startTime == "" || formatted < startTime {
+		if startTime == "" || (!session.StartedAt.Valid && formatted < startTime) {
 			startTime = formatted
 		}
-		if endTime == "" || formatted > endTime {
+		if endTime == "" || (!session.EndedAt.Valid && formatted > endTime) {
 			endTime = formatted
 		}
 	}
@@ -739,7 +745,7 @@ func (h *Handler) buildOpenDataSession(ctx context.Context, termNumber, sessionN
 	if endTime == "" {
 		endTime = deriveSessionTime(session.SourceUrl, false)
 	}
-	if len(uniqueTimes) <= 1 {
+	if !session.StartedAt.Valid && !session.EndedAt.Valid && len(uniqueTimes) <= 1 {
 		startTime = ""
 		endTime = ""
 	}
@@ -757,14 +763,21 @@ func (h *Handler) buildOpenDataSession(ctx context.Context, termNumber, sessionN
 	}
 	bucketsByKey := map[string]*agendaBucket{}
 	bucketOrder := make([]string, 0, 8)
+	lastAgendaNumber := 0
+	lastAgendaTitle := ""
 	for idx, utterance := range utterances {
 		agendaNumber := 0
 		agendaTitle := "Zahájení schůze"
 		if utterance.AgendaNumber != nil {
 			agendaNumber = int(*utterance.AgendaNumber)
+			lastAgendaNumber = agendaNumber
 		}
 		if utterance.AgendaTitle != nil && strings.TrimSpace(*utterance.AgendaTitle) != "" {
 			agendaTitle = strings.TrimSpace(*utterance.AgendaTitle)
+			lastAgendaTitle = agendaTitle
+		} else if lastAgendaTitle != "" {
+			agendaNumber = lastAgendaNumber
+			agendaTitle = lastAgendaTitle
 		} else if idx > 0 {
 			agendaTitle = "Průběh schůze"
 		}

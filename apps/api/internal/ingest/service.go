@@ -21,6 +21,7 @@ type Dataset struct {
 	SessionDays                   []DatasetSessionDay                `json:"session_days"`
 	AgendaItems                   []DatasetAgendaItem                `json:"agenda_items"`
 	DayAgendaRefs                 []DatasetAgendaRef                 `json:"day_agenda_refs"`
+	SpeechAgendaRefs              []DatasetSpeechAgendaRef           `json:"speech_agenda_refs"`
 	Members                       []DatasetMember                    `json:"members"`
 	MemberAffiliations            []DatasetAffiliation               `json:"member_affiliations"`
 	MemberSeats                   []DatasetMemberSeat                `json:"member_seats"`
@@ -45,9 +46,11 @@ type DatasetTerm struct {
 }
 
 type DatasetSession struct {
-	SessionNumber int32  `json:"session_number"`
-	Status        string `json:"status"`
-	SourceURL     string `json:"source_url"`
+	SessionNumber int32   `json:"session_number"`
+	Status        string  `json:"status"`
+	StartedAt     *string `json:"started_at"`
+	EndedAt       *string `json:"ended_at"`
+	SourceURL     string  `json:"source_url"`
 }
 
 type DatasetSessionDay struct {
@@ -68,6 +71,12 @@ type DatasetAgendaRef struct {
 	QAnchor            string `json:"q_anchor"`
 	SourceURL          string `json:"source_url"`
 	SequenceInDay      int32  `json:"sequence_in_day"`
+	AgendaSourceAnchor string `json:"agenda_source_anchor"`
+}
+
+type DatasetSpeechAgendaRef struct {
+	DayURL             string `json:"day_url"`
+	SourceSpeechURL    string `json:"source_speech_url"`
 	AgendaSourceAnchor string `json:"agenda_source_anchor"`
 }
 
@@ -275,8 +284,8 @@ func (s *Service) PersistRun(ctx context.Context, runID string, dataset Dataset)
 		TermID:        termID,
 		SessionNumber: dataset.Session.SessionNumber,
 		Status:        &sessionStatus,
-		StartedAt:     pgtype.Timestamptz{},
-		EndedAt:       pgtype.Timestamptz{},
+		StartedAt:     toTimestamptz(dataset.Session.StartedAt),
+		EndedAt:       toTimestamptz(dataset.Session.EndedAt),
 		SourceUrl:     dataset.Session.SourceURL,
 		LastSeenRunID: runID,
 	})
@@ -342,6 +351,10 @@ func (s *Service) PersistRun(ctx context.Context, runID string, dataset Dataset)
 		}); err != nil {
 			return 0, err
 		}
+	}
+
+	if err := s.linkSpeechAgendaRefs(ctx, runID, dayByURL, agendaByAnchor, dataset.SpeechAgendaRefs); err != nil {
+		return 0, err
 	}
 
 	memberByPsp := map[int32]int64{}
@@ -593,6 +606,8 @@ func (s *Service) PersistVoteDataset(ctx context.Context, runID string, dataset 
 		TermID:        termID,
 		SessionNumber: dataset.Session.SessionNumber,
 		Status:        &sessionStatus,
+		StartedAt:     toTimestamptz(dataset.Session.StartedAt),
+		EndedAt:       toTimestamptz(dataset.Session.EndedAt),
 		SourceUrl:     dataset.Session.SourceURL,
 		LastSeenRunID: runID,
 	})
@@ -616,6 +631,50 @@ func (s *Service) PersistVoteDataset(ctx context.Context, runID string, dataset 
 			return err
 		}
 		agendaByAnchor[anchor] = itemID
+	}
+
+	dayByURL := map[string]int64{}
+	for _, day := range dataset.SessionDays {
+		dayDate := toDate(day.DayDate)
+		if !dayDate.Valid {
+			continue
+		}
+		dayID, err := s.queries.UpsertSessionDay(ctx, dbsqlc.UpsertSessionDayParams{
+			SessionID:     sessionID,
+			DayDate:       dayDate,
+			DayOrder:      day.DayOrder,
+			SourceUrl:     day.SourceURL,
+			LastSeenRunID: runID,
+		})
+		if err != nil {
+			return err
+		}
+		dayByURL[day.SourceURL] = dayID
+	}
+
+	for _, ref := range dataset.DayAgendaRefs {
+		dayID := findDayIDBySource(dayByURL, ref.SourceURL)
+		if dayID == 0 {
+			continue
+		}
+		var agendaID *int64
+		if id, ok := agendaByAnchor[ref.AgendaSourceAnchor]; ok {
+			agendaID = &id
+		}
+		if _, err := s.queries.UpsertDayAgendaRef(ctx, dbsqlc.UpsertDayAgendaRefParams{
+			SessionDayID:  dayID,
+			AgendaItemID:  agendaID,
+			QAnchor:       ref.QAnchor,
+			SourceUrl:     ref.SourceURL,
+			SequenceInDay: ref.SequenceInDay,
+			LastSeenRunID: runID,
+		}); err != nil {
+			return err
+		}
+	}
+
+	if err := s.linkSpeechAgendaRefs(ctx, runID, dayByURL, agendaByAnchor, dataset.SpeechAgendaRefs); err != nil {
+		return err
 	}
 
 	memberByPsp := map[int32]int64{}
@@ -746,8 +805,8 @@ func (s *Service) PersistSessionMeta(ctx context.Context, runID string, term Dat
 		TermID:        termID,
 		SessionNumber: session.SessionNumber,
 		Status:        &sessionStatus,
-		StartedAt:     pgtype.Timestamptz{},
-		EndedAt:       pgtype.Timestamptz{},
+		StartedAt:     toTimestamptz(session.StartedAt),
+		EndedAt:       toTimestamptz(session.EndedAt),
 		SourceUrl:     session.SourceURL,
 		LastSeenRunID: runID,
 	})
@@ -1288,11 +1347,26 @@ func (s *Service) FinalizeIngest(ctx context.Context, runID string, termNumber, 
 		return err
 	}
 	sessionStatus := "known"
+	startedAt := pgtype.Timestamptz{}
+	endedAt := pgtype.Timestamptz{}
+	resolvedSourceURL := sessionURL
+	if existing, err := s.queries.GetSessionByTermAndNumber(ctx, dbsqlc.GetSessionByTermAndNumberParams{
+		TermNumber:    termNumber,
+		SessionNumber: sessionNumber,
+	}); err == nil {
+		startedAt = existing.StartedAt
+		endedAt = existing.EndedAt
+		if strings.TrimSpace(existing.SourceUrl) != "" {
+			resolvedSourceURL = existing.SourceUrl
+		}
+	}
 	sessionID, err := s.queries.UpsertSession(ctx, dbsqlc.UpsertSessionParams{
 		TermID:        termID,
 		SessionNumber: sessionNumber,
 		Status:        &sessionStatus,
-		SourceUrl:     sessionURL,
+		StartedAt:     startedAt,
+		EndedAt:       endedAt,
+		SourceUrl:     resolvedSourceURL,
 		LastSeenRunID: runID,
 	})
 	if err != nil {
@@ -1522,6 +1596,29 @@ func findDayIDBySource(dayByURL map[string]int64, sourceURL string) int64 {
 		}
 	}
 	return 0
+}
+
+func (s *Service) linkSpeechAgendaRefs(ctx context.Context, runID string, dayByURL map[string]int64, agendaByAnchor map[string]int64, refs []DatasetSpeechAgendaRef) error {
+	for _, ref := range refs {
+		dayID := findDayIDBySource(dayByURL, ref.DayURL)
+		if dayID == 0 {
+			continue
+		}
+		agendaID, ok := agendaByAnchor[ref.AgendaSourceAnchor]
+		if !ok {
+			continue
+		}
+		agendaIDCopy := agendaID
+		if err := s.queries.LinkUtterancesToAgendaBySpeechURL(ctx, dbsqlc.LinkUtterancesToAgendaBySpeechURLParams{
+			SessionDayID:  dayID,
+			AgendaItemID:  &agendaIDCopy,
+			LastSeenRunID: runID,
+			SplitPart:     ref.SourceSpeechURL,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) persistMemberContext(ctx context.Context, runID string, termNumber int32, memberByPsp map[int32]int64, members []DatasetMember, seats []DatasetMemberSeat) error {

@@ -338,6 +338,14 @@ WHERE session_day_id = $1 AND last_seen_run_id <> $2;
 DELETE FROM agenda_chunks
 WHERE session_day_id = $1 AND last_seen_run_id <> $2;
 
+-- name: LinkUtterancesToAgendaBySpeechURL :exec
+UPDATE utterances
+SET
+  agenda_item_id = $2,
+  last_seen_run_id = $3
+WHERE session_day_id = $1
+  AND split_part(source_speech_url, '#', 1) = split_part($4, '#', 1);
+
 -- name: TopSpeakersBySession :many
 SELECT
   COALESCE(m.full_name, u.speaker_label_raw, 'Neznámý řečník') AS speaker,
