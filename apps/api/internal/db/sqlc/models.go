@@ -312,6 +312,7 @@ type Vote struct {
 	SourceVoteListUrl   string             `json:"source_vote_list_url"`
 	SourceRollcallUrl   string             `json:"source_rollcall_url"`
 	LastSeenRunID       string             `json:"last_seen_run_id"`
+	TitleRaw            string             `json:"title_raw"`
 }
 
 type VoteBallot struct {

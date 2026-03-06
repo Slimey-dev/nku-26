@@ -942,14 +942,15 @@ func (q *Queries) UpsertUtterance(ctx context.Context, arg UpsertUtteranceParams
 
 const upsertVote = `-- name: UpsertVote :one
 INSERT INTO votes (
-  psp_vote_id_g, session_id, vote_number_in_session, agenda_item_id, title, voted_at, result_label, result_passed, source_vote_list_url, source_rollcall_url, last_seen_run_id
+  psp_vote_id_g, session_id, vote_number_in_session, agenda_item_id, title, title_raw, voted_at, result_label, result_passed, source_vote_list_url, source_rollcall_url, last_seen_run_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (psp_vote_id_g)
 DO UPDATE SET
   vote_number_in_session = EXCLUDED.vote_number_in_session,
   agenda_item_id = EXCLUDED.agenda_item_id,
   title = EXCLUDED.title,
+  title_raw = EXCLUDED.title_raw,
   voted_at = EXCLUDED.voted_at,
   result_label = EXCLUDED.result_label,
   result_passed = EXCLUDED.result_passed,
@@ -965,6 +966,7 @@ type UpsertVoteParams struct {
 	VoteNumberInSession int32              `json:"vote_number_in_session"`
 	AgendaItemID        *int64             `json:"agenda_item_id"`
 	Title               string             `json:"title"`
+	TitleRaw            string             `json:"title_raw"`
 	VotedAt             pgtype.Timestamptz `json:"voted_at"`
 	ResultLabel         string             `json:"result_label"`
 	ResultPassed        bool               `json:"result_passed"`
@@ -980,6 +982,7 @@ func (q *Queries) UpsertVote(ctx context.Context, arg UpsertVoteParams) (int64, 
 		arg.VoteNumberInSession,
 		arg.AgendaItemID,
 		arg.Title,
+		arg.TitleRaw,
 		arg.VotedAt,
 		arg.ResultLabel,
 		arg.ResultPassed,

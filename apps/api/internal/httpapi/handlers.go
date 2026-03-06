@@ -313,11 +313,10 @@ func (h *Handler) GetV1SessionsSessionNumberVotes(w http.ResponseWriter, r *http
 	}
 	votes := make([]gen.VoteItem, 0, len(rows))
 	for _, v := range rows {
-		title := normalizeVoteTitle(v.Title, v.AgendaTitle)
 		item := gen.VoteItem{
 			Id:           v.ID,
 			VoteNumber:   int(v.VoteNumberInSession),
-			Title:        title,
+			Title:        v.Title,
 			AgendaTitle:  v.AgendaTitle,
 			ResultLabel:  v.ResultLabel,
 			ResultPassed: v.ResultPassed,
@@ -382,7 +381,7 @@ func (h *Handler) GetV1VotesVoteId(w http.ResponseWriter, r *http.Request, voteI
 	resp := gen.VoteDetailResponse{
 		Id:             v.ID,
 		VoteNumber:     int(v.VoteNumberInSession),
-		Title:          normalizeVoteTitle(v.Title, v.AgendaTitle),
+		Title:          v.Title,
 		AgendaTitle:    v.AgendaTitle,
 		ResultLabel:    v.ResultLabel,
 		ResultPassed:   v.ResultPassed,
@@ -812,7 +811,6 @@ func (h *Handler) buildOpenDataSession(ctx context.Context, termNumber, sessionN
 		if vote.AgendaNumber != nil {
 			agendaNumber = int(*vote.AgendaNumber)
 		}
-		title := normalizeVoteTitle(vote.Title, vote.AgendaTitle)
 		present := int32PtrValue(vote.PresentCount)
 		yes := int32PtrValue(vote.YesCount)
 		no := int32PtrValue(vote.NoCount)
@@ -824,7 +822,7 @@ func (h *Handler) buildOpenDataSession(ctx context.Context, termNumber, sessionN
 		openVotes = append(openVotes, gen.OpenDataVote{
 			CisloHlasovani: int(vote.VoteNumberInSession),
 			CisloBodu:      agendaNumber,
-			Nazev:          title,
+			Nazev:          vote.Title,
 			Pro:            yes,
 			Proti:          no,
 			ZdrzelSe:       abstain,
@@ -1687,38 +1685,6 @@ func normalizeVoteResult(label string, passed bool) string {
 	default:
 		return label
 	}
-}
-
-func normalizeVoteTitle(raw string, agendaTitle *string) string {
-	raw = strings.TrimSpace(raw)
-	fallback := normalizeAgendaVoteTitle(agendaTitle)
-	if raw == "" {
-		return fallback
-	}
-	if fallback == "" || raw == fallback {
-		return raw
-	}
-	if strings.HasPrefix(fallback, raw) {
-		return fallback
-	}
-	return raw
-}
-
-func normalizeAgendaVoteTitle(agendaTitle *string) string {
-	if agendaTitle == nil {
-		return ""
-	}
-	title := strings.TrimSpace(*agendaTitle)
-	if title == "" {
-		return ""
-	}
-	parts := strings.SplitN(title, ". ", 2)
-	if len(parts) == 2 {
-		if _, err := strconv.Atoi(parts[0]); err == nil {
-			return strings.TrimSpace(parts[1])
-		}
-	}
-	return title
 }
 
 func defaultPagination(limitP, offsetP *int, defaultLimit int) (int, int) {

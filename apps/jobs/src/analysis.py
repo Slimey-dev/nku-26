@@ -89,6 +89,18 @@ def make_agenda_anchor(agenda_number: int | None, title: str) -> str:
     return f"agenda-0-{normalized or 'procedural'}"
 
 
+def normalize_vote_title(raw_title: str, agenda_title: str | None) -> str:
+    raw_title = normalize_ws(raw_title)
+    agenda_title = normalize_ws(agenda_title or "")
+    if not raw_title:
+        return agenda_title
+    if not agenda_title:
+        return raw_title
+    if re.match(r"^\d+\.\s+", agenda_title):
+        agenda_title = re.sub(r"^\d+\.\s+", "", agenda_title)
+    return agenda_title if agenda_title.startswith(raw_title) else raw_title
+
+
 def parse_cz_datetime_to_iso(raw: str) -> str | None:
     value = normalize_ws(raw)
     for fmt in ("%d. %m. %Y %H:%M:%S", "%d. %m. %Y %H:%M"):
@@ -524,6 +536,7 @@ def collect_votes(
                 "vote_number_in_session": vote_no,
                 "agenda_source_anchor": agenda_anchor,
                 "title": title,
+                "title_raw": title,
                 "voted_at": voted_at,
                 "result_label": result_label,
                 "result_passed": "přijat" in result_label.lower() or "schválen" in result_label.lower(),
@@ -822,6 +835,18 @@ def collect_session_day_structure(
     )
 
 
+def apply_vote_title_normalization(votes: list[dict], agenda_items: list[dict]) -> None:
+    agenda_by_anchor = {item.get("source_anchor"): item for item in agenda_items if item.get("source_anchor")}
+    for vote in votes:
+        raw_title = normalize_ws(vote.get("title_raw") or vote.get("title") or "")
+        anchor = vote.get("agenda_source_anchor")
+        agenda_title = None
+        if anchor in agenda_by_anchor:
+            agenda_title = agenda_by_anchor[anchor].get("title")
+        vote["title_raw"] = raw_title
+        vote["title"] = normalize_vote_title(raw_title, agenda_title)
+
+
 def scrape_session(term_number: int, session_number: int, source_root_url: str) -> dict:
     print(f"[scraper] start term={term_number} session={session_number}", flush=True)
     base = find_base_stenprot_url(source_root_url)
@@ -1000,6 +1025,7 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
     for agenda_item in vote_agenda_items:
         if not any(item.get("source_anchor") == agenda_item.get("source_anchor") for item in agenda_items):
             agenda_items.append(agenda_item)
+    apply_vote_title_normalization(votes, agenda_items)
     for member_id, member in vote_members.items():
         members.setdefault(member_id, member)
 
@@ -1079,6 +1105,8 @@ def scrape_session_votes(term_number: int, session_number: int, source_root_url:
     agenda_items_by_anchor = {item["source_anchor"]: item for item in day_agenda_items}
     for item in vote_agenda_items:
         agenda_items_by_anchor.setdefault(item["source_anchor"], item)
+    agenda_items = list(agenda_items_by_anchor.values())
+    apply_vote_title_normalization(votes, agenda_items)
 
     return {
         "parser_version": PARSER_VERSION,
@@ -1096,7 +1124,7 @@ def scrape_session_votes(term_number: int, session_number: int, source_root_url:
             "source_url": session_url,
         },
         "session_days": session_days,
-        "agenda_items": list(agenda_items_by_anchor.values()),
+        "agenda_items": agenda_items,
         "day_agenda_refs": day_agenda_refs,
         "speech_agenda_refs": speech_agenda_refs,
         "members": list(members.values()),

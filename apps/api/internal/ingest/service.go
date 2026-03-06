@@ -194,6 +194,7 @@ type DatasetVote struct {
 	VoteNumberInSession int32   `json:"vote_number_in_session"`
 	AgendaSourceAnchor  *string `json:"agenda_source_anchor"`
 	Title               string  `json:"title"`
+	TitleRaw            string  `json:"title_raw"`
 	VotedAt             *string `json:"voted_at"`
 	ResultLabel         string  `json:"result_label"`
 	ResultPassed        bool    `json:"result_passed"`
@@ -490,6 +491,7 @@ func (s *Service) PersistRun(ctx context.Context, runID string, dataset Dataset)
 			VoteNumberInSession: v.VoteNumberInSession,
 			AgendaItemID:        agendaID,
 			Title:               v.Title,
+			TitleRaw:            v.TitleRaw,
 			VotedAt:             toTimestamptz(v.VotedAt),
 			ResultLabel:         v.ResultLabel,
 			ResultPassed:        v.ResultPassed,
@@ -729,6 +731,7 @@ func (s *Service) PersistVoteDataset(ctx context.Context, runID string, dataset 
 			VoteNumberInSession: v.VoteNumberInSession,
 			AgendaItemID:        agendaID,
 			Title:               v.Title,
+			TitleRaw:            v.TitleRaw,
 			VotedAt:             toTimestamptz(v.VotedAt),
 			ResultLabel:         v.ResultLabel,
 			ResultPassed:        v.ResultPassed,
