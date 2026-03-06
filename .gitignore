@@ -25,3 +25,6 @@
 
 # Generated runtime
 apps/jobs/.cache/
+
+# Large dataset artifacts
+apps/jobs/contracts/sample-output/artifacts/dataset.json
