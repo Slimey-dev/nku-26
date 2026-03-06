@@ -108,11 +108,11 @@ chunk_total: 3
 
 ## Bod 1 – Kontrolní závěry NKÚ
 
-### [U42] Jan Novák (ODS), 09:15
+### [U42] Jan Novák, 09:15
 
 Full utterance text...
 
-### [U43] Marie Svobodová (ANO), 09:22
+### [U43] Marie Svobodová, 09:22
 
 Full utterance text...
 ```
