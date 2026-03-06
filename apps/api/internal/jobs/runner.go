@@ -35,6 +35,42 @@ func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string
 		return Result{}, err
 	}
 
+	// Determine entrypoint script based on job_type
+	script := "/app/src/analysis.py"
+	if input != nil {
+		if jt, ok := input["job_type"].(string); ok {
+			switch jt {
+			case "fact_check":
+				script = "/app/src/fact_check.py"
+			case "dataset_lookup":
+				script = "/app/src/dataset_lookup.py"
+			case "summary_chunk", "summary_day_merge", "summary_session_merge":
+				script = "/app/src/cli.py"
+			}
+		}
+	}
+
+	// Build docker run args
+	args := []string{"run", "--rm",
+		"--memory=512m",
+		"--cpus=1",
+		"-v", fmt.Sprintf("%s:/work", workDir),
+		"-v", fmt.Sprintf("%s:/out", outDir),
+	}
+	// Mount workspace directory for summarizer jobs (read-only)
+	if input != nil {
+		if ws, ok := input["workspace"].(string); ok && ws != "" {
+			args = append(args, "-v", fmt.Sprintf("%s:/workspace:ro", ws))
+			// Rewrite workspace path in input to container mount point
+			input["workspace"] = "/workspace"
+		}
+	}
+	// Pass ANTHROPIC_API_KEY to summarizer containers
+	if apiKey := os.Getenv("ANTHROPIC_API_KEY"); apiKey != "" {
+		args = append(args, "-e", "ANTHROPIC_API_KEY")
+	}
+
+	// Write input.json after any path rewrites
 	if input != nil {
 		payload, err := json.MarshalIndent(input, "", "  ")
 		if err != nil {
@@ -45,29 +81,12 @@ func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string
 		}
 	}
 
-	// Determine entrypoint script based on job_type
-	script := "/app/src/analysis.py"
-	if input != nil {
-		if jt, ok := input["job_type"].(string); ok {
-			switch jt {
-			case "fact_check":
-				script = "/app/src/fact_check.py"
-			case "dataset_lookup":
-				script = "/app/src/dataset_lookup.py"
-			}
-		}
-	}
+	args = append(args, r.Image, "python", script, "--input", "/work", "--output", "/out")
 
-	cmd := exec.CommandContext(ctx, "docker", "run", "--rm",
-		"--memory=512m",
-		"--cpus=1",
-		"-v", fmt.Sprintf("%s:/work", workDir),
-		"-v", fmt.Sprintf("%s:/out", outDir),
-		r.Image,
-		"python", script, "--input", "/work", "--output", "/out",
-	)
+	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	cmd.Env = os.Environ()
 	if err := cmd.Run(); err != nil {
 		return Result{Status: "failed", Error: err.Error(), OutDir: outDir}, nil
 	}

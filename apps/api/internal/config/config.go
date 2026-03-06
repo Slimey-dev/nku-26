@@ -10,6 +10,10 @@ type Config struct {
 	AnthropicAPIKey    string
 	PythonJobsImage    string
 	PythonJobsWorkRoot string
+	SummarizerImage    string
+	SummaryWorkRoot    string
+	HlidacAPIURL       string
+	HlidacAPIKey       string
 }
 
 func FromEnv() Config {
@@ -21,6 +25,10 @@ func FromEnv() Config {
 		AnthropicAPIKey:    getenv("ANTHROPIC_API_KEY", ""),
 		PythonJobsImage:    getenv("PYTHON_JOBS_IMAGE", "nku26-jobs:local"),
 		PythonJobsWorkRoot: getenv("PYTHON_JOBS_WORK_ROOT", "/tmp/nku26-jobs"),
+		SummarizerImage:    getenv("SUMMARIZER_IMAGE", ""),
+		SummaryWorkRoot:    getenv("SUMMARY_WORK_ROOT", "/tmp/nku26-summary"),
+		HlidacAPIURL:       getenv("HLIDAC_API_URL", "https://api.hlidacstatu.cz"),
+		HlidacAPIKey:       getenv("HLIDAC_API_KEY", ""),
 	}
 }
 

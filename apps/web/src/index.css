@@ -5,10 +5,267 @@
 :root {
   font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
   color: #1f2937;
-  background: radial-gradient(circle at top left, #e2e8f0 0%, #f7f7f2 48%, #dbeafe 100%);
+  background: #f5f5f5;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
+}
+
+/* ── seat page layout ── */
+.seat-page {
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.seat-page-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.seat-page-header h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.seat-term-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #64748b;
+}
+.seat-term-input input {
+  width: 48px;
+  padding: 3px 6px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.seat-status { font-size: 13px; color: #94a3b8; }
+.seat-status--error { color: #dc2626; }
+
+/* ── filters ── */
+.seat-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.seat-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  background: #fff;
+  font-size: 11px;
+  color: #475569;
+  cursor: pointer;
+  transition: background 120ms;
+}
+.seat-filter:hover { background: #f8fafc; }
+.seat-filter.is-active {
+  background: #1e293b;
+  color: #fff;
+  border-color: #1e293b;
+}
+.seat-filter-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+/* ── chamber container ── */
+.seat-chamber {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 28px 24px;
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+
+/* ── seat map grid ── */
+.psp-seat-map {
+  position: relative;
+  width: 560px;
+  height: 310px;
+  margin: 0 auto;
+}
+
+.psp-seat-section {
+  position: absolute;
+  width: 118px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.psp-seat-section-middle {
+  width: 78px;
+}
+
+.psp-seat-section-narrow {
+  width: 58px;
+}
+
+.psp-seat-section-0 {
+  top: 0;
+  left: 271px;
+  width: 18px;
+}
+
+.psp-seat-section-1 {
+  top: 0;
+  left: 442px;
+}
+
+.psp-seat-section-2 {
+  top: 88px;
+  left: 442px;
+}
+
+.psp-seat-section-3 {
+  top: 156px;
+  left: 442px;
+}
+
+.psp-seat-section-4 {
+  top: 228px;
+  left: 442px;
+}
+
+.psp-seat-section-5 {
+  top: 168px;
+  left: 331px;
+}
+
+.psp-seat-section-6 {
+  top: 168px;
+  left: 251px;
+}
+
+.psp-seat-section-7 {
+  top: 168px;
+  left: 151px;
+}
+
+.psp-seat-section-8 {
+  top: 228px;
+  left: 0;
+}
+
+.psp-seat-section-9 {
+  top: 156px;
+  left: 0;
+}
+
+.psp-seat-section-10 {
+  top: 88px;
+  left: 0;
+}
+
+.psp-seat-section-11 {
+  top: 0;
+  left: 0;
+}
+
+/* ── seat button ── */
+.psp-seat-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  background: transparent;
+}
+
+.psp-seat-button-prominent {
+  width: 18px;
+  height: 18px;
+}
+
+.psp-seat-button-selected {
+  outline: 2px solid #1e293b;
+  outline-offset: 1px;
+  border-radius: 2px;
+  z-index: 1;
+}
+
+.psp-seat-button:hover {
+  filter: brightness(1.15);
+}
+
+/* ── detail row ── */
+.seat-detail-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.seat-detail {
+  flex: 1;
+  min-width: 0;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 12px 16px;
+}
+.seat-detail-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+.seat-detail-meta {
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 2px;
+}
+.seat-detail-link {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #3b82f6;
+  text-decoration: none;
+}
+.seat-detail-link:hover { text-decoration: underline; }
+
+/* ── legend ── */
+.seat-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 10px 14px;
+  flex-shrink: 0;
+}
+.seat-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #334155;
+  white-space: nowrap;
+}
+.seat-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.seat-legend-count {
+  color: #94a3b8;
+  font-size: 10px;
 }

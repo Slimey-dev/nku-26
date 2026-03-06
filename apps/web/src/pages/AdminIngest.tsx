@@ -51,11 +51,12 @@ function clearActiveRun() {
 async function startIngest(
   sessionNumber: number,
   termNumber: number,
+  obdobi: number,
 ): Promise<IngestResponse> {
   const res = await fetch(`/v1/ingest/sessions/${sessionNumber}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ term_number: termNumber, mode: "full" }),
+    body: JSON.stringify({ term_number: termNumber, mode: "full", obdobi }),
   });
   if (!res.ok) {
     const text = await res.text();
@@ -72,9 +73,14 @@ async function fetchRunStatus(runId: string): Promise<IngestRunStatus> {
 
 const TERMINAL_STATUSES = ["completed", "failed", "terminated"];
 
+function isNotFoundError(error: unknown) {
+  return error instanceof Error && error.message.includes("HTTP 404");
+}
+
 export function AdminIngestPage() {
-  const [sessionNumber, setSessionNumber] = useState(1);
-  const [termNumber, setTermNumber] = useState(9);
+  const [sessionNumber, setSessionNumber] = useState(4);
+  const [termNumber, setTermNumber] = useState(10);
+  const [obdobi, setObdobi] = useState(2025);
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(loadActiveRun);
 
   const isRunning = activeRun != null;
@@ -96,8 +102,18 @@ export function AdminIngestPage() {
     setActiveRun(null);
   }, []);
 
+  useEffect(() => {
+    if (
+      activeRun &&
+      statusQuery.isError &&
+      isNotFoundError(statusQuery.error)
+    ) {
+      handleDismiss();
+    }
+  }, [activeRun, handleDismiss, statusQuery.error, statusQuery.isError]);
+
   const mutation = useMutation({
-    mutationFn: () => startIngest(sessionNumber, termNumber),
+    mutationFn: () => startIngest(sessionNumber, termNumber, obdobi),
     onSuccess: (data) => {
       const run: ActiveRun = {
         ingest_run_id: data.ingest_run_id,
@@ -117,8 +133,8 @@ export function AdminIngestPage() {
     <div className="mx-auto max-w-2xl space-y-6">
       <h2 className="text-xl font-semibold">Ingest Session</h2>
       <p className="text-sm text-gray-500">
-        Start an ingestion workflow to scrape parliamentary session data from
-        psp.cz.
+        Start an ingestion workflow to fetch parliamentary speech data from
+        Hlídač státu API.
       </p>
 
       <div className="flex flex-wrap gap-4">
@@ -140,6 +156,17 @@ export function AdminIngestPage() {
             min={1}
             value={termNumber}
             onChange={(e) => setTermNumber(Number(e.target.value))}
+            disabled={isRunning && !isDone}
+            className="w-32 rounded border border-gray-300 px-3 py-2 text-sm disabled:opacity-50"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          Období (term year)
+          <input
+            type="number"
+            min={2000}
+            value={obdobi}
+            onChange={(e) => setObdobi(Number(e.target.value))}
             disabled={isRunning && !isDone}
             className="w-32 rounded border border-gray-300 px-3 py-2 text-sm disabled:opacity-50"
           />

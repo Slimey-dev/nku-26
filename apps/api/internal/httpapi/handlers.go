@@ -6,18 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
-	"strconv"
+	"sort"
+	"strings"
 	"time"
 
-	"github.com/PuerkitoBio/goquery"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jakubdolezal/nku-26/gen"
 	"github.com/jakubdolezal/nku-26/internal/config"
 	dbsqlc "github.com/jakubdolezal/nku-26/internal/db/sqlc"
-	"github.com/jakubdolezal/nku-26/internal/jobs"
-	"github.com/jakubdolezal/nku-26/internal/scraper"
+	"github.com/jakubdolezal/nku-26/internal/hlidac"
 	wfinternal "github.com/jakubdolezal/nku-26/internal/workflow"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	enumspb "go.temporal.io/api/enums/v1"
@@ -33,19 +31,20 @@ type Handler struct {
 	db       Pinger
 	queries  *dbsqlc.Queries
 	temporal client.Client
-	runner   jobs.Runner
+	hlidac   *hlidac.Client
 }
 
 func New(cfg config.Config, db Pinger, queries *dbsqlc.Queries, temporal client.Client) *Handler {
+	var hc *hlidac.Client
+	if cfg.HlidacAPIKey != "" {
+		hc = hlidac.NewClient(cfg.HlidacAPIURL, cfg.HlidacAPIKey)
+	}
 	return &Handler{
 		cfg:      cfg,
 		db:       db,
 		queries:  queries,
 		temporal: temporal,
-		runner: jobs.Runner{
-			Image:    cfg.PythonJobsImage,
-			WorkRoot: cfg.PythonJobsWorkRoot,
-		},
+		hlidac:   hc,
 	}
 }
 
@@ -141,6 +140,110 @@ func (h *Handler) GetV1SessionsSessionNumberDays(w http.ResponseWriter, r *http.
 		days = append(days, day)
 	}
 	writeJSON(w, http.StatusOK, gen.SessionDaysResponse{Days: days})
+}
+
+func (h *Handler) GetV1SessionsSessionNumberUtterances(w http.ResponseWriter, r *http.Request, sessionNumber int, params gen.GetV1SessionsSessionNumberUtterancesParams) {
+	_, err := h.queries.GetSessionByTermAndNumber(r.Context(), dbsqlc.GetSessionByTermAndNumberParams{
+		TermNumber:    defaultTerm,
+		SessionNumber: int32(sessionNumber),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "failed to load session", http.StatusInternalServerError)
+		return
+	}
+
+	limit, offset := defaultPagination(params.Limit, params.Offset, 10000)
+	rows, err := h.queries.GetUtterancesBySession(r.Context(), dbsqlc.GetUtterancesBySessionParams{
+		TermNumber:    defaultTerm,
+		SessionNumber: int32(sessionNumber),
+		Limit:         int32(limit),
+		Offset:        int32(offset),
+	})
+	if err != nil {
+		http.Error(w, "failed to load utterances", http.StatusInternalServerError)
+		return
+	}
+
+	utterances := make([]gen.SessionUtteranceItem, 0, len(rows))
+	daySeen := make(map[int32]struct{}, len(rows))
+	for _, row := range rows {
+		if isHiddenTranscriptText(row.TextClean) {
+			continue
+		}
+		utterances = append(utterances, gen.SessionUtteranceItem{
+			Id:              row.ID,
+			UtteranceSeq:    int(row.UtteranceSeq),
+			DayOrder:        int(row.DayOrder),
+			Text:            row.TextClean,
+			SourceSpeechUrl: row.SourceSpeechUrl,
+			SpeakerLabel:    row.SpeakerLabelRaw,
+			SpeakerRole:     row.SpeakerRoleRaw,
+			MemberName:      row.MemberName,
+			AgendaTitle:     row.AgendaTitle,
+		})
+		daySeen[row.DayOrder] = struct{}{}
+	}
+
+	completeness := gen.SessionCompleteness{
+		HasIngestRun: false,
+		Status:       "missing",
+		PagesTotal:   0,
+		PagesFailed:  0,
+	}
+
+	run, err := h.queries.GetLatestIngestRunBySession(r.Context(), dbsqlc.GetLatestIngestRunBySessionParams{
+		TargetTerm:          defaultTerm,
+		TargetSessionNumber: int32(sessionNumber),
+	})
+	if err == nil {
+		completeness.HasIngestRun = true
+		completeness.Status = run.Status
+		completeness.PagesTotal = run.PagesTotal
+		completeness.PagesFailed = run.PagesFailed
+		completeness.ParserVersion = &run.ParserVersion
+		completeness.SourceRootUrl = &run.SourceRootUrl
+		if run.Error != nil {
+			completeness.Error = run.Error
+		}
+		if run.StartedAt.Valid {
+			t := run.StartedAt.Time
+			completeness.StartedAt = &t
+		}
+		if run.FinishedAt.Valid {
+			t := run.FinishedAt.Time
+			completeness.FinishedAt = &t
+		}
+
+		if run.Status == "running" || run.Status == "queued" {
+			workflowID := wfinternal.IngestSessionWorkflowIDKey + run.ID
+			desc, descErr := h.temporal.DescribeWorkflowExecution(r.Context(), workflowID, "")
+			if descErr == nil && desc.WorkflowExecutionInfo != nil {
+				switch desc.WorkflowExecutionInfo.Status {
+				case enumspb.WORKFLOW_EXECUTION_STATUS_TERMINATED,
+					enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED:
+					completeness.Status = "terminated"
+				case enumspb.WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
+					completeness.Status = "failed"
+				}
+			}
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "failed to load ingest status", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, gen.SessionUtterancesResponse{
+		TermNumber:     int(defaultTerm),
+		SessionNumber:  sessionNumber,
+		UtteranceCount: len(utterances),
+		DayCount:       len(daySeen),
+		Completeness:   completeness,
+		Utterances:     utterances,
+	})
 }
 
 func (h *Handler) GetV1SessionsSessionNumberSummary(w http.ResponseWriter, r *http.Request, sessionNumber int, params gen.GetV1SessionsSessionNumberSummaryParams) {
@@ -349,6 +452,40 @@ func (h *Handler) GetV1Members(w http.ResponseWriter, r *http.Request, params ge
 	writeJSON(w, http.StatusOK, gen.MemberListResponse{Members: items})
 }
 
+func (h *Handler) GetV1MembersSeats(w http.ResponseWriter, r *http.Request, params gen.GetV1MembersSeatsParams) {
+	termNumber := defaultTerm
+	if params.TermNumber != nil && *params.TermNumber > 0 {
+		termNumber = int32(*params.TermNumber)
+	}
+
+	rows, err := h.queries.ListMemberSeatsByTerm(r.Context(), termNumber)
+	if err != nil {
+		http.Error(w, "failed to load seat map", http.StatusInternalServerError)
+		return
+	}
+
+	items := make([]gen.MemberSeatItem, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, gen.MemberSeatItem{
+			Id:              row.ID,
+			PspPersonId:     int(row.PspPersonID),
+			FullName:        row.FullName,
+			TitlesPrefix:    row.TitlesPrefix,
+			TitlesSuffix:    row.TitlesSuffix,
+			ElectoralRegion: row.ElectoralRegion,
+			CandidateParty:  row.CandidateParty,
+			ClubName:        ptrOrNil(row.ClubName),
+			SeatNumber:      int32PtrToIntPtr(row.SeatNumber),
+			ProfileUrl:      row.ProfileUrl,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, gen.MemberSeatMapResponse{
+		TermNumber: int(termNumber),
+		Members:    items,
+	})
+}
+
 func (h *Handler) GetV1MembersMemberId(w http.ResponseWriter, r *http.Request, memberId int64) {
 	m, err := h.queries.GetMemberByID(r.Context(), memberId)
 	if err != nil {
@@ -398,6 +535,61 @@ func (h *Handler) GetV1MembersMemberId(w http.ResponseWriter, r *http.Request, m
 		resp.BirthDate = &d
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) PostV1MembersScrape(w http.ResponseWriter, r *http.Request) {
+	var req gen.CreateMemberScrapeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if req.TermNumber <= 0 {
+		http.Error(w, "term_number is required", http.StatusBadRequest)
+		return
+	}
+
+	sourceRootURL := pspStenprotSourceRootURL(int32(req.TermNumber))
+	if req.SourceRootUrl != nil && strings.TrimSpace(*req.SourceRootUrl) != "" {
+		sourceRootURL = strings.TrimSpace(*req.SourceRootUrl)
+	}
+
+	runID := fmt.Sprintf("member-scrape.%s", time.Now().UTC().Format("20060102150405.000000000"))
+	if err := h.queries.CreateIngestRun(r.Context(), dbsqlc.CreateIngestRunParams{
+		ID:                  runID,
+		TargetTerm:          int32(req.TermNumber),
+		TargetSessionNumber: 0,
+		SourceRootUrl:       sourceRootURL,
+		ParserVersion:       "psp-member-scrape-v1",
+	}); err != nil {
+		http.Error(w, "failed to create scrape run", http.StatusInternalServerError)
+		return
+	}
+
+	workflowID := wfinternal.IngestSessionWorkflowIDKey + runID
+	_, err := h.temporal.ExecuteWorkflow(r.Context(), client.StartWorkflowOptions{
+		ID:        workflowID,
+		TaskQueue: wfinternal.IngestTaskQueue,
+	}, wfinternal.MemberScrapeWorkflow, wfinternal.MemberScrapeWorkflowInput{
+		RunID:      runID,
+		TermNumber: int32(req.TermNumber),
+	})
+	if err != nil {
+		_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
+			ID:    runID,
+			Error: ptrOrNil("failed to start temporal workflow: " + err.Error()),
+		})
+		http.Error(w, "failed to start member scrape workflow", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, gen.CreateMemberScrapeResponse{
+		RunId:         runID,
+		Status:        "queued",
+		WorkflowId:    workflowID,
+		TermNumber:    int(req.TermNumber),
+		SourceRootUrl: sourceRootURL,
+		ParserVersion: "psp-member-scrape-v1",
+	})
 }
 
 // --- Fact Checks ---
@@ -481,15 +673,13 @@ func (h *Handler) PostV1FactCheck(w http.ResponseWriter, r *http.Request) {
 
 // --- Ingest ---
 
-var sessionDirRe = regexp.MustCompile(`(\d{3})schuz`)
-
 func (h *Handler) PostV1IngestAll(w http.ResponseWriter, r *http.Request) {
 	var req gen.CreateIngestRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if req.Mode != gen.Full {
+	if req.Mode != gen.CreateIngestRequestModeFull {
 		http.Error(w, "only mode=full is supported", http.StatusBadRequest)
 		return
 	}
@@ -497,59 +687,72 @@ func (h *Handler) PostV1IngestAll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "term_number is required", http.StatusBadRequest)
 		return
 	}
-
-	sourceRootURL := req.SourceRootUrl
-	if sourceRootURL == nil || *sourceRootURL == "" {
-		sourceRootURL = ptrOrNil("https://www.psp.cz/eknih/2025ps/stenprot")
+	if req.Obdobi <= 0 {
+		http.Error(w, "obdobi is required", http.StatusBadRequest)
+		return
+	}
+	if h.hlidac == nil {
+		http.Error(w, "hlidac API client not configured (set HLIDAC_API_KEY)", http.StatusServiceUnavailable)
+		return
 	}
 
-	// Scrape the stenprot index to discover all session numbers.
-	sc := scraper.New()
-	indexURL := scraper.FindBaseURL(*sourceRootURL) + "/index.htm"
-	doc, err := sc.FetchDocument(indexURL)
+	// Discover all session numbers by searching the Hlídač státu API for this obdobi.
+	query := fmt.Sprintf("obdobi:%d", req.Obdobi)
+	resp, err := h.hlidac.SearchSpeeches(r.Context(), query, 1)
 	if err != nil {
-		http.Error(w, "failed to fetch stenprot index: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "failed to search hlidac API: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 
 	sessionNums := map[int]struct{}{}
-	doc.Find("a[href]").Each(func(_ int, a *goquery.Selection) {
-		href, _ := a.Attr("href")
-		if m := sessionDirRe.FindStringSubmatch(href); m != nil {
-			n, _ := strconv.Atoi(m[1])
-			if n > 0 {
-				sessionNums[n] = struct{}{}
+	for _, rec := range resp.Results {
+		if rec.Schuze > 0 {
+			sessionNums[rec.Schuze] = struct{}{}
+		}
+	}
+
+	// If there are more pages, fetch a few to discover more sessions.
+	if resp.Total > len(resp.Results) && len(resp.Results) > 0 {
+		totalPages := (resp.Total + len(resp.Results) - 1) / len(resp.Results)
+		// Sample a few pages spread across the dataset to find all unique sessions.
+		samplePages := []int{totalPages / 4, totalPages / 2, 3 * totalPages / 4, totalPages}
+		for _, page := range samplePages {
+			if page <= 1 {
+				continue
+			}
+			pageResp, err := h.hlidac.SearchSpeeches(r.Context(), query, page)
+			if err != nil {
+				continue
+			}
+			for _, rec := range pageResp.Results {
+				if rec.Schuze > 0 {
+					sessionNums[rec.Schuze] = struct{}{}
+				}
 			}
 		}
-	})
+	}
 
 	if len(sessionNums) == 0 {
-		http.Error(w, "no sessions found on index page", http.StatusNotFound)
+		http.Error(w, "no sessions found for this obdobi", http.StatusNotFound)
 		return
 	}
 
-	// Sort session numbers.
 	sorted := make([]int, 0, len(sessionNums))
 	for n := range sessionNums {
 		sorted = append(sorted, n)
 	}
-	for i := 0; i < len(sorted); i++ {
-		for j := i + 1; j < len(sorted); j++ {
-			if sorted[i] > sorted[j] {
-				sorted[i], sorted[j] = sorted[j], sorted[i]
-			}
-		}
-	}
+	sort.Ints(sorted)
 
 	var runs []gen.BatchIngestRunItem
 	for _, sessionNum := range sorted {
 		runID := fmt.Sprintf("%s.s%03d", time.Now().UTC().Format("20060102150405.000000000"), sessionNum)
+		sourceRootURL := pspStenprotSourceRootURL(int32(req.TermNumber))
 
 		if err := h.queries.CreateIngestRun(r.Context(), dbsqlc.CreateIngestRunParams{
 			ID:                  runID,
 			TargetTerm:          int32(req.TermNumber),
 			TargetSessionNumber: int32(sessionNum),
-			SourceRootUrl:       *sourceRootURL,
+			SourceRootUrl:       sourceRootURL,
 			ParserVersion:       "psp-ingest-v1",
 		}); err != nil {
 			runs = append(runs, gen.BatchIngestRunItem{
@@ -569,7 +772,7 @@ func (h *Handler) PostV1IngestAll(w http.ResponseWriter, r *http.Request) {
 			RunID:         runID,
 			TermNumber:    int32(req.TermNumber),
 			SessionNumber: int32(sessionNum),
-			SourceRootURL: *sourceRootURL,
+			Obdobi:        req.Obdobi,
 		})
 		if err != nil {
 			_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
@@ -602,7 +805,7 @@ func (h *Handler) PostV1IngestSessionsSessionNumber(w http.ResponseWriter, r *ht
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if req.Mode != gen.Full {
+	if req.Mode != gen.CreateIngestRequestModeFull {
 		http.Error(w, "only mode=full is supported", http.StatusBadRequest)
 		return
 	}
@@ -610,18 +813,19 @@ func (h *Handler) PostV1IngestSessionsSessionNumber(w http.ResponseWriter, r *ht
 		http.Error(w, "term_number is required", http.StatusBadRequest)
 		return
 	}
+	if req.Obdobi <= 0 {
+		http.Error(w, "obdobi is required", http.StatusBadRequest)
+		return
+	}
 
 	runID := time.Now().UTC().Format("20060102150405.000000000")
-	sourceRootURL := req.SourceRootUrl
-	if sourceRootURL == nil || *sourceRootURL == "" {
-		sourceRootURL = ptrOrNil("https://www.psp.cz/eknih/2025ps/stenprot")
-	}
+	sourceRootURL := pspStenprotSourceRootURL(int32(req.TermNumber))
 
 	if err := h.queries.CreateIngestRun(r.Context(), dbsqlc.CreateIngestRunParams{
 		ID:                  runID,
 		TargetTerm:          int32(req.TermNumber),
 		TargetSessionNumber: int32(sessionNumber),
-		SourceRootUrl:       *sourceRootURL,
+		SourceRootUrl:       sourceRootURL,
 		ParserVersion:       "psp-ingest-v1",
 	}); err != nil {
 		http.Error(w, "failed to create ingest run", http.StatusInternalServerError)
@@ -636,7 +840,7 @@ func (h *Handler) PostV1IngestSessionsSessionNumber(w http.ResponseWriter, r *ht
 		RunID:         runID,
 		TermNumber:    int32(req.TermNumber),
 		SessionNumber: int32(sessionNumber),
-		SourceRootURL: *sourceRootURL,
+		Obdobi:        req.Obdobi,
 	})
 	if err != nil {
 		_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
@@ -666,6 +870,13 @@ func (h *Handler) GetV1IngestRunsIngestRunId(w http.ResponseWriter, r *http.Requ
 		ParserVersion:       run.ParserVersion,
 		PagesTotal:          run.PagesTotal,
 		PagesFailed:         run.PagesFailed,
+	}
+
+	counts, err := h.queries.GetIngestRunEntityCounts(r.Context(), run.ID)
+	if err == nil {
+		resp.MembersCount = &counts.MembersCount
+		resp.AffiliationsCount = &counts.AffiliationsCount
+		resp.SeatsCount = &counts.SeatsCount
 	}
 
 	// If DB says running/queued, check Temporal for external termination.
@@ -709,6 +920,122 @@ func (h *Handler) GetV1IngestRunsIngestRunId(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// --- Summarize ---
+
+func (h *Handler) PostV1SummarizeSessionsSessionNumber(w http.ResponseWriter, r *http.Request, sessionNumber int) {
+	var req gen.CreateSummaryRunRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if req.Mode != gen.CreateSummaryRunRequestModeFull && req.Mode != gen.CreateSummaryRunRequestModeTest {
+		http.Error(w, "mode must be 'full' or 'test'", http.StatusBadRequest)
+		return
+	}
+	if req.TermNumber <= 0 {
+		http.Error(w, "term_number is required", http.StatusBadRequest)
+		return
+	}
+
+	runID := time.Now().UTC().Format("20060102150405.000000000")
+
+	if err := h.queries.CreateSummaryRun(r.Context(), dbsqlc.CreateSummaryRunParams{
+		ID:                  runID,
+		TargetTerm:          int32(req.TermNumber),
+		TargetSessionNumber: int32(sessionNumber),
+		Mode:                string(req.Mode),
+	}); err != nil {
+		http.Error(w, "failed to create summary run", http.StatusInternalServerError)
+		return
+	}
+
+	workflowID := wfinternal.SummaryWorkflowIDKey + runID
+	_, err := h.temporal.ExecuteWorkflow(r.Context(), client.StartWorkflowOptions{
+		ID:        workflowID,
+		TaskQueue: wfinternal.SummaryTaskQueue,
+	}, wfinternal.SummaryWorkflow, wfinternal.SummaryWorkflowInput{
+		RunID:         runID,
+		TermNumber:    int(req.TermNumber),
+		SessionNumber: sessionNumber,
+		Mode:          string(req.Mode),
+	})
+	if err != nil {
+		_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{
+			ID:    runID,
+			Error: ptrOrNil("failed to start temporal workflow: " + err.Error()),
+		})
+		http.Error(w, "failed to start summarization workflow", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, gen.CreateSummaryRunResponse{
+		SummaryRunId: runID,
+		Status:       "queued",
+		WorkflowId:   workflowID,
+	})
+}
+
+func (h *Handler) GetV1SummarizeRunsSummaryRunId(w http.ResponseWriter, r *http.Request, summaryRunId string) {
+	run, err := h.queries.GetSummaryRunByID(r.Context(), summaryRunId)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	resp := gen.SummaryRunResponse{
+		SummaryRunId:        run.ID,
+		TargetTerm:          int(run.TargetTerm),
+		TargetSessionNumber: int(run.TargetSessionNumber),
+		Mode:                run.Mode,
+		Status:              run.Status,
+		CompletedChunks:     int(run.CompletedChunks),
+	}
+
+	if run.CurrentStage != nil {
+		resp.CurrentStage = run.CurrentStage
+	}
+	if run.TotalChunks != nil {
+		v := int(*run.TotalChunks)
+		resp.TotalChunks = &v
+	}
+	if run.Error != nil {
+		resp.Error = run.Error
+	}
+	if run.StartedAt.Valid {
+		t := run.StartedAt.Time
+		resp.StartedAt = &t
+	}
+	if run.FinishedAt.Valid {
+		t := run.FinishedAt.Time
+		resp.FinishedAt = &t
+	}
+
+	// If DB says running/queued, check Temporal for external termination.
+	if run.Status == "running" || run.Status == "queued" {
+		workflowID := wfinternal.SummaryWorkflowIDKey + run.ID
+		desc, err := h.temporal.DescribeWorkflowExecution(r.Context(), workflowID, "")
+		if err == nil && desc.WorkflowExecutionInfo != nil {
+			switch desc.WorkflowExecutionInfo.Status {
+			case enumspb.WORKFLOW_EXECUTION_STATUS_TERMINATED,
+				enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED:
+				resp.Status = "failed"
+				_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{
+					ID:    run.ID,
+					Error: ptrOrNil("workflow terminated externally"),
+				})
+			case enumspb.WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
+				resp.Status = "failed"
+				_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{
+					ID:    run.ID,
+					Error: ptrOrNil("workflow timed out"),
+				})
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // --- Helpers ---
 
 const defaultTerm int32 = 10
@@ -725,6 +1052,21 @@ func ptrOrNil(v string) *string {
 	}
 	x := v
 	return &x
+}
+
+func pspStenprotSourceRootURL(termNumber int32) string {
+	switch termNumber {
+	case 9:
+		return "https://www.psp.cz/eknih/2021ps/stenprot"
+	case 10:
+		return "https://www.psp.cz/eknih/2025ps/stenprot"
+	default:
+		return "https://www.psp.cz/eknih/2025ps/stenprot"
+	}
+}
+
+func isHiddenTranscriptText(text string) bool {
+	return strings.TrimSpace(text) == "Neautorizováno!"
 }
 
 func int32PtrToIntPtr(v *int32) *int {

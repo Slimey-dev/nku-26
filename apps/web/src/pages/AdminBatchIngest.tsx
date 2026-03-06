@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useMutation, useQuery, useQueries } from "@tanstack/react-query";
 
 const TEMPORAL_UI_BASE = "http://localhost:8233";
@@ -31,6 +31,10 @@ interface IngestRunStatus {
 
 const TERMINAL_STATUSES = ["completed", "failed", "terminated"];
 
+function isNotFoundError(error: unknown) {
+  return error instanceof Error && error.message.includes("HTTP 404");
+}
+
 function loadSavedRuns(): BatchRunItem[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -50,11 +54,12 @@ function clearRuns() {
 
 async function startBatchIngest(
   termNumber: number,
+  obdobi: number,
 ): Promise<BatchIngestResponse> {
   const res = await fetch("/v1/ingest/all", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ term_number: termNumber, mode: "full" }),
+    body: JSON.stringify({ term_number: termNumber, mode: "full", obdobi }),
   });
   if (!res.ok) {
     const text = await res.text();
@@ -70,13 +75,14 @@ async function fetchRunStatus(runId: string): Promise<IngestRunStatus> {
 }
 
 export function AdminBatchIngestPage() {
-  const [termNumber, setTermNumber] = useState(9);
+  const [termNumber, setTermNumber] = useState(10);
+  const [obdobi, setObdobi] = useState(2025);
   const [runs, setRuns] = useState<BatchRunItem[]>(loadSavedRuns);
 
   const hasRuns = runs.length > 0;
 
   const mutation = useMutation({
-    mutationFn: () => startBatchIngest(termNumber),
+    mutationFn: () => startBatchIngest(termNumber, obdobi),
     onSuccess: (data) => {
       setRuns(data.runs);
       saveRuns(data.runs);
@@ -89,6 +95,10 @@ export function AdminBatchIngestPage() {
   }, []);
 
   // Poll status for all active runs
+  const trackedRuns = runs.filter(
+    (r) => r.ingest_run_id && !r.status.startsWith("error"),
+  );
+
   const statusQueries = useQueries({
     queries: runs
       .filter((r) => r.ingest_run_id && !r.status.startsWith("error"))
@@ -102,6 +112,31 @@ export function AdminBatchIngestPage() {
         },
       })),
   });
+
+  useEffect(() => {
+    const staleRunIds = trackedRuns
+      .filter((_, index) => {
+        const query = statusQueries[index];
+        return query?.isError && isNotFoundError(query.error);
+      })
+      .map((run) => run.ingest_run_id);
+
+    if (staleRunIds.length === 0) {
+      return;
+    }
+
+    setRuns((previousRuns) => {
+      const nextRuns = previousRuns.filter(
+        (run) => !staleRunIds.includes(run.ingest_run_id),
+      );
+      if (nextRuns.length === 0) {
+        clearRuns();
+      } else {
+        saveRuns(nextRuns);
+      }
+      return nextRuns;
+    });
+  }, [statusQueries, trackedRuns]);
 
   const statusMap = new Map<string, IngestRunStatus>();
   statusQueries.forEach((q) => {
@@ -143,7 +178,7 @@ export function AdminBatchIngestPage() {
     <div className="mx-auto max-w-3xl space-y-6">
       <h2 className="text-xl font-semibold">Batch Ingest — All Sessions</h2>
       <p className="text-sm text-gray-500">
-        Discover all sessions from the stenprot index and start an ingestion
+        Discover all sessions from Hlídač státu API and start an ingestion
         workflow for each one.
       </p>
 
@@ -155,6 +190,17 @@ export function AdminBatchIngestPage() {
             min={1}
             value={termNumber}
             onChange={(e) => setTermNumber(Number(e.target.value))}
+            disabled={hasRuns && !allDone}
+            className="w-32 rounded border border-gray-300 px-3 py-2 text-sm disabled:opacity-50"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          Období (term year)
+          <input
+            type="number"
+            min={2000}
+            value={obdobi}
+            onChange={(e) => setObdobi(Number(e.target.value))}
             disabled={hasRuns && !allDone}
             className="w-32 rounded border border-gray-300 px-3 py-2 text-sm disabled:opacity-50"
           />

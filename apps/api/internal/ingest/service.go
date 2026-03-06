@@ -23,6 +23,7 @@ type Dataset struct {
 	DayAgendaRefs      []DatasetAgendaRef   `json:"day_agenda_refs"`
 	Members            []DatasetMember      `json:"members"`
 	MemberAffiliations []DatasetAffiliation `json:"member_affiliations"`
+	MemberSeats        []DatasetMemberSeat  `json:"member_seats"`
 	Utterances         []DatasetUtterance   `json:"utterances"`
 	AgendaChunks       []DatasetChunk       `json:"agenda_chunks"`
 	Votes              []DatasetVote        `json:"votes"`
@@ -80,6 +81,14 @@ type DatasetAffiliation struct {
 	MemberPspPersonID int32   `json:"member_psp_person_id"`
 	AffiliationType   string  `json:"affiliation_type"`
 	AffiliationName   string  `json:"affiliation_name"`
+	ValidFrom         *string `json:"valid_from"`
+	ValidTo           *string `json:"valid_to"`
+	SourceURL         string  `json:"source_url"`
+}
+
+type DatasetMemberSeat struct {
+	MemberPspPersonID int32   `json:"member_psp_person_id"`
+	SeatNumber        int32   `json:"seat_number"`
 	ValidFrom         *string `json:"valid_from"`
 	ValidTo           *string `json:"valid_to"`
 	SourceURL         string  `json:"source_url"`
@@ -284,6 +293,7 @@ func (s *Service) PersistRun(ctx context.Context, runID string, dataset Dataset)
 			ElectoralRegion: m.ElectoralRegion,
 			CandidateParty:  m.CandidateParty,
 			ProfileUrl:      m.ProfileURL,
+			HlidacOsobaID:   nil,
 			LastSeenRunID:   runID,
 		})
 		if err != nil {
@@ -308,6 +318,10 @@ func (s *Service) PersistRun(ctx context.Context, runID string, dataset Dataset)
 		}); err != nil {
 			return 0, err
 		}
+	}
+
+	if err := s.persistMemberContext(ctx, runID, dataset.Term.TermNumber, memberByPsp, dataset.Members, dataset.MemberSeats); err != nil {
+		return 0, err
 	}
 
 	utteranceIDs := make([]int64, 0, len(dataset.Utterances))
@@ -344,6 +358,10 @@ func (s *Service) PersistRun(ctx context.Context, runID string, dataset Dataset)
 			EndedAt:         pgtype.Timestamptz{},
 			AudioUrl:        u.AudioURL,
 			VideoRef:        u.VideoRef,
+			HlidacID:        nil,
+			PoliticalParty:  nil,
+			WordCount:       nil,
+			DurationSeconds: nil,
 			LastSeenRunID:   runID,
 		})
 		if err != nil {
@@ -624,6 +642,7 @@ func (s *Service) PersistDayContent(
 			PspPersonID:   pid,
 			FullName:      fmt.Sprintf("ID %d", pid),
 			ProfileUrl:    fmt.Sprintf("https://www.psp.cz/sqw/detail.sqw?id=%d", pid),
+			HlidacOsobaID: nil,
 			LastSeenRunID: runID,
 		})
 		if err != nil {
@@ -662,6 +681,10 @@ func (s *Service) PersistDayContent(
 			EndedAt:         pgtype.Timestamptz{},
 			AudioUrl:        u.AudioURL,
 			VideoRef:        u.VideoRef,
+			HlidacID:        nil,
+			PoliticalParty:  nil,
+			WordCount:       nil,
+			DurationSeconds: nil,
 			LastSeenRunID:   runID,
 		}); err != nil {
 			return err
@@ -798,6 +821,7 @@ func (s *Service) PersistVotesWithStubs(
 			PspPersonID:   b.MemberPspPersonID,
 			FullName:      fmt.Sprintf("ID %d", b.MemberPspPersonID),
 			ProfileUrl:    fmt.Sprintf("https://www.psp.cz/sqw/detail.sqw?id=%d", b.MemberPspPersonID),
+			HlidacOsobaID: nil,
 			LastSeenRunID: runID,
 		})
 		if err != nil {
@@ -832,7 +856,7 @@ func (s *Service) PersistVotesWithStubs(
 }
 
 // PersistMembersAndAffiliations upserts full member profiles, overwriting stubs.
-func (s *Service) PersistMembersAndAffiliations(ctx context.Context, runID string, members []DatasetMember, affiliations []DatasetAffiliation) error {
+func (s *Service) PersistMembersAndAffiliations(ctx context.Context, runID string, termNumber int32, members []DatasetMember, affiliations []DatasetAffiliation, seats []DatasetMemberSeat) error {
 	memberByPsp := map[int32]int64{}
 	for _, m := range members {
 		memberID, err := s.queries.UpsertMember(ctx, dbsqlc.UpsertMemberParams{
@@ -844,6 +868,7 @@ func (s *Service) PersistMembersAndAffiliations(ctx context.Context, runID strin
 			ElectoralRegion: m.ElectoralRegion,
 			CandidateParty:  m.CandidateParty,
 			ProfileUrl:      m.ProfileURL,
+			HlidacOsobaID:   nil,
 			LastSeenRunID:   runID,
 		})
 		if err != nil {
@@ -867,6 +892,9 @@ func (s *Service) PersistMembersAndAffiliations(ctx context.Context, runID strin
 		}); err != nil {
 			return err
 		}
+	}
+	if err := s.persistMemberContext(ctx, runID, termNumber, memberByPsp, members, seats); err != nil {
+		return err
 	}
 	return nil
 }
@@ -1029,7 +1057,12 @@ func toTimestamptz(v *string) pgtype.Timestamptz {
 	if err != nil {
 		t2, err2 := time.Parse(time.RFC3339, *v)
 		if err2 != nil {
-			return pgtype.Timestamptz{}
+			// Try date-only
+			t3, err3 := time.Parse("2006-01-02", *v)
+			if err3 != nil {
+				return pgtype.Timestamptz{}
+			}
+			return pgtype.Timestamptz{Time: t3, Valid: true}
 		}
 		return pgtype.Timestamptz{Time: t2, Valid: true}
 	}
@@ -1064,4 +1097,198 @@ func findDayIDBySource(dayByURL map[string]int64, sourceURL string) int64 {
 		}
 	}
 	return 0
+}
+
+func (s *Service) persistMemberContext(ctx context.Context, runID string, termNumber int32, memberByPsp map[int32]int64, members []DatasetMember, seats []DatasetMemberSeat) error {
+	for _, m := range members {
+		memberID, ok := memberByPsp[m.PspPersonID]
+		if !ok {
+			continue
+		}
+		if _, err := s.queries.UpsertMemberTermDetail(ctx, dbsqlc.UpsertMemberTermDetailParams{
+			MemberID:        memberID,
+			TermNumber:      termNumber,
+			ElectoralRegion: m.ElectoralRegion,
+			CandidateParty:  m.CandidateParty,
+			SourceUrl:       m.ProfileURL,
+			LastSeenRunID:   runID,
+		}); err != nil {
+			return err
+		}
+	}
+
+	for _, seat := range seats {
+		memberID, ok := memberByPsp[seat.MemberPspPersonID]
+		if !ok {
+			continue
+		}
+		if _, err := s.queries.UpsertMemberSeatAssignment(ctx, dbsqlc.UpsertMemberSeatAssignmentParams{
+			MemberID:      memberID,
+			TermNumber:    termNumber,
+			SeatNumber:    seat.SeatNumber,
+			ValidFrom:     toDate(seat.ValidFrom),
+			ValidTo:       toDate(seat.ValidTo),
+			SourceUrl:     seat.SourceURL,
+			LastSeenRunID: runID,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PersistSpeechBatch persists a batch of Hlídač státu speech records.
+// It derives session_days from speech dates, creates stub members, and upserts utterances.
+func (s *Service) PersistSpeechBatch(ctx context.Context, runID string, termID, sessionID int64, speeches []SpeechRecord) error {
+	// Group speeches by date to derive session days.
+	daysByDate := map[string][]SpeechRecord{}
+	for _, sp := range speeches {
+		if isIgnorableSpeechText(sp.Text) {
+			continue
+		}
+		date := sp.Date[:10] // "2025-01-15T..."  → "2025-01-15"
+		daysByDate[date] = append(daysByDate[date], sp)
+	}
+
+	// Sort dates to assign day_order deterministically.
+	dates := make([]string, 0, len(daysByDate))
+	for d := range daysByDate {
+		dates = append(dates, d)
+	}
+	sort.Strings(dates)
+
+	// Upsert session days.
+	dayIDByDate := map[string]int64{}
+	for i, dateStr := range dates {
+		dayDate := toDate(&dateStr)
+		sourceURL := fmt.Sprintf("https://api.hlidacstatu.cz/stenozaznamy-psp/%s", dateStr)
+		dayID, err := s.queries.UpsertSessionDay(ctx, dbsqlc.UpsertSessionDayParams{
+			SessionID:     sessionID,
+			DayDate:       dayDate,
+			DayOrder:      int32(i + 1),
+			SourceUrl:     sourceURL,
+			LastSeenRunID: runID,
+		})
+		if err != nil {
+			return fmt.Errorf("upsert session day %s: %w", dateStr, err)
+		}
+		dayIDByDate[dateStr] = dayID
+	}
+
+	// Create stub members keyed by speaker name (since Hlídač data uses name, not psp_id).
+	// We use a deterministic psp_person_id derived from the OsobaId hash.
+	memberCache := map[string]int64{}
+
+	for _, dateStr := range dates {
+		dayID := dayIDByDate[dateStr]
+		spForDay := daysByDate[dateStr]
+
+		// Sort by poradi for deterministic utterance_seq.
+		sort.Slice(spForDay, func(i, j int) bool {
+			return spForDay[i].Poradi < spForDay[j].Poradi
+		})
+
+		for _, sp := range spForDay {
+			// Upsert member stub.
+			var memberID *int64
+			if sp.OsobaId != "" {
+				if mid, ok := memberCache[sp.OsobaId]; ok {
+					memberID = &mid
+				} else {
+					// Use a deterministic pseudo-psp-id from the OsobaId hash.
+					pspID := hlidacOsobaIdToPspId(sp.OsobaId)
+					party := strPtr(sp.PolitickaStrana)
+					osobaID := strPtr(sp.OsobaId)
+					mid, err := s.queries.UpsertMemberByHlidacId(ctx, dbsqlc.UpsertMemberByHlidacIdParams{
+						PspPersonID:    pspID,
+						FullName:       sp.CeleJmeno,
+						CandidateParty: party,
+						HlidacOsobaID:  osobaID,
+						LastSeenRunID:  runID,
+					})
+					if err != nil {
+						return fmt.Errorf("upsert member %s: %w", sp.OsobaId, err)
+					}
+					memberCache[sp.OsobaId] = mid
+					memberID = &mid
+				}
+			}
+
+			hlidacID := strPtr(sp.HlidacId)
+			party := strPtr(sp.PolitickaStrana)
+			wordCount := int32(sp.PocetSlov)
+			duration := int32(sp.DobaProslovuSec)
+			speakerLabel := strPtr(sp.CeleJmeno)
+			speakerRole := strPtr(sp.Funkce)
+
+			sourceURL := sp.URL
+			if sourceURL == "" {
+				sourceURL = fmt.Sprintf("hlidac://%s", sp.HlidacId)
+			}
+			sourceAnchor := fmt.Sprintf("hlidac-%s", sp.HlidacId)
+
+			if _, err := s.queries.UpsertUtterance(ctx, dbsqlc.UpsertUtteranceParams{
+				SessionDayID:    dayID,
+				AgendaItemID:    nil,
+				MemberID:        memberID,
+				SpeakerLabelRaw: speakerLabel,
+				SpeakerRoleRaw:  speakerRole,
+				UtteranceSeq:    int32(sp.Poradi),
+				TextRaw:         sp.Text,
+				TextClean:       sp.Text,
+				SourceSpeechUrl: sourceURL,
+				SourceAnchor:    &sourceAnchor,
+				StartedAt:       toTimestamptz(&sp.Date),
+				EndedAt:         pgtype.Timestamptz{},
+				AudioUrl:        nil,
+				VideoRef:        nil,
+				HlidacID:        hlidacID,
+				PoliticalParty:  party,
+				WordCount:       &wordCount,
+				DurationSeconds: &duration,
+				LastSeenRunID:   runID,
+			}); err != nil {
+				return fmt.Errorf("upsert utterance %s: %w", sp.HlidacId, err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// SpeechRecord is the ingest-layer representation of a Hlídač státu speech record.
+type SpeechRecord struct {
+	HlidacId        string `json:"hlidac_id"`
+	Poradi          int    `json:"poradi"`
+	Date            string `json:"date"`
+	CeleJmeno       string `json:"cele_jmeno"`
+	OsobaId         string `json:"osoba_id"`
+	Funkce          string `json:"funkce"`
+	Tema            string `json:"tema"`
+	Text            string `json:"text"`
+	PocetSlov       int64  `json:"pocet_slov"`
+	DobaProslovuSec int64  `json:"doba_proslovu_sec"`
+	PolitickaStrana string `json:"politicka_strana"`
+	URL             string `json:"url"`
+}
+
+// hlidacOsobaIdToPspId generates a deterministic pseudo-psp-person-id from a Hlídač OsobaId string.
+// This uses a simple hash to create a negative int32, leaving positive space for real PSP IDs.
+func hlidacOsobaIdToPspId(osobaId string) int32 {
+	h := int32(0)
+	for _, c := range osobaId {
+		h = h*31 + int32(c)
+	}
+	if h > 0 {
+		h = -h
+	}
+	if h == 0 {
+		h = -1
+	}
+	return h
+}
+
+func isIgnorableSpeechText(text string) bool {
+	normalized := strings.TrimSpace(text)
+	return normalized == "Neautorizováno!"
 }
