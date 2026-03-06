@@ -206,6 +206,22 @@ paths:
                 $ref: "#/components/schemas/MemberDetailResponse"
         "404":
           description: missing
+  /v1/ingest/all:
+    post:
+      operationId: postV1IngestAll
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateIngestRequest"
+      responses:
+        "202":
+          description: accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchIngestResponse"
   /v1/ingest/sessions/{sessionNumber}:
     post:
       operationId: postV1IngestSessionsSessionNumber
@@ -625,11 +641,13 @@ components:
           type: string
     CreateIngestResponse:
       type: object
-      required: [ingest_run_id, status]
+      required: [ingest_run_id, status, workflow_id]
       properties:
         ingest_run_id:
           type: string
         status:
+          type: string
+        workflow_id:
           type: string
     IngestRunResponse:
       type: object
@@ -674,3 +692,23 @@ components:
         pages_failed:
           type: integer
           format: int64
+    BatchIngestResponse:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/BatchIngestRunItem"
+    BatchIngestRunItem:
+      type: object
+      required: [session_number, ingest_run_id, workflow_id, status]
+      properties:
+        session_number:
+          type: integer
+        ingest_run_id:
+          type: string
+        workflow_id:
+          type: string
+        status:
+          type: string

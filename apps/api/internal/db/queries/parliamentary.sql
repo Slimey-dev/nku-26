@@ -190,6 +190,14 @@ SELECT COUNT(*)::bigint
 FROM votes
 WHERE session_id = $1;
 
+-- name: DeleteStaleUtterances :exec
+DELETE FROM utterances
+WHERE session_day_id = $1 AND last_seen_run_id <> $2;
+
+-- name: DeleteStaleAgendaChunks :exec
+DELETE FROM agenda_chunks
+WHERE session_day_id = $1 AND last_seen_run_id <> $2;
+
 -- name: TopSpeakersBySession :many
 SELECT
   COALESCE(m.full_name, u.speaker_label_raw, 'Neznámý řečník') AS speaker,

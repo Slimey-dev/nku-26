@@ -6,16 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jakubdolezal/nku-26/gen"
 	"github.com/jakubdolezal/nku-26/internal/config"
 	dbsqlc "github.com/jakubdolezal/nku-26/internal/db/sqlc"
 	"github.com/jakubdolezal/nku-26/internal/jobs"
+	"github.com/jakubdolezal/nku-26/internal/scraper"
 	wfinternal "github.com/jakubdolezal/nku-26/internal/workflow"
 	openapi_types "github.com/oapi-codegen/runtime/types"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 )
 
@@ -476,6 +481,121 @@ func (h *Handler) PostV1FactCheck(w http.ResponseWriter, r *http.Request) {
 
 // --- Ingest ---
 
+var sessionDirRe = regexp.MustCompile(`(\d{3})schuz`)
+
+func (h *Handler) PostV1IngestAll(w http.ResponseWriter, r *http.Request) {
+	var req gen.CreateIngestRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if req.Mode != gen.Full {
+		http.Error(w, "only mode=full is supported", http.StatusBadRequest)
+		return
+	}
+	if req.TermNumber <= 0 {
+		http.Error(w, "term_number is required", http.StatusBadRequest)
+		return
+	}
+
+	sourceRootURL := req.SourceRootUrl
+	if sourceRootURL == nil || *sourceRootURL == "" {
+		sourceRootURL = ptrOrNil("https://www.psp.cz/eknih/2025ps/stenprot")
+	}
+
+	// Scrape the stenprot index to discover all session numbers.
+	sc := scraper.New()
+	indexURL := scraper.FindBaseURL(*sourceRootURL) + "/index.htm"
+	doc, err := sc.FetchDocument(indexURL)
+	if err != nil {
+		http.Error(w, "failed to fetch stenprot index: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+
+	sessionNums := map[int]struct{}{}
+	doc.Find("a[href]").Each(func(_ int, a *goquery.Selection) {
+		href, _ := a.Attr("href")
+		if m := sessionDirRe.FindStringSubmatch(href); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			if n > 0 {
+				sessionNums[n] = struct{}{}
+			}
+		}
+	})
+
+	if len(sessionNums) == 0 {
+		http.Error(w, "no sessions found on index page", http.StatusNotFound)
+		return
+	}
+
+	// Sort session numbers.
+	sorted := make([]int, 0, len(sessionNums))
+	for n := range sessionNums {
+		sorted = append(sorted, n)
+	}
+	for i := 0; i < len(sorted); i++ {
+		for j := i + 1; j < len(sorted); j++ {
+			if sorted[i] > sorted[j] {
+				sorted[i], sorted[j] = sorted[j], sorted[i]
+			}
+		}
+	}
+
+	var runs []gen.BatchIngestRunItem
+	for _, sessionNum := range sorted {
+		runID := fmt.Sprintf("%s.s%03d", time.Now().UTC().Format("20060102150405.000000000"), sessionNum)
+
+		if err := h.queries.CreateIngestRun(r.Context(), dbsqlc.CreateIngestRunParams{
+			ID:                  runID,
+			TargetTerm:          int32(req.TermNumber),
+			TargetSessionNumber: int32(sessionNum),
+			SourceRootUrl:       *sourceRootURL,
+			ParserVersion:       "psp-ingest-v1",
+		}); err != nil {
+			runs = append(runs, gen.BatchIngestRunItem{
+				SessionNumber: sessionNum,
+				IngestRunId:   runID,
+				WorkflowId:    "",
+				Status:        "error: " + err.Error(),
+			})
+			continue
+		}
+
+		workflowID := wfinternal.IngestSessionWorkflowIDKey + runID
+		_, err := h.temporal.ExecuteWorkflow(r.Context(), client.StartWorkflowOptions{
+			ID:        workflowID,
+			TaskQueue: wfinternal.IngestTaskQueue,
+		}, wfinternal.IngestSessionWorkflow, wfinternal.IngestSessionWorkflowInput{
+			RunID:         runID,
+			TermNumber:    int32(req.TermNumber),
+			SessionNumber: int32(sessionNum),
+			SourceRootURL: *sourceRootURL,
+		})
+		if err != nil {
+			_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
+				ID:    runID,
+				Error: ptrOrNil("failed to start temporal workflow: " + err.Error()),
+			})
+			runs = append(runs, gen.BatchIngestRunItem{
+				SessionNumber: sessionNum,
+				IngestRunId:   runID,
+				WorkflowId:    workflowID,
+				Status:        "error",
+			})
+			continue
+		}
+
+		runs = append(runs, gen.BatchIngestRunItem{
+			SessionNumber: sessionNum,
+			IngestRunId:   runID,
+			WorkflowId:    workflowID,
+			Status:        "queued",
+		})
+	}
+
+	writeJSON(w, http.StatusAccepted, gen.BatchIngestResponse{Runs: runs})
+}
+
 func (h *Handler) PostV1IngestSessionsSessionNumber(w http.ResponseWriter, r *http.Request, sessionNumber int) {
 	var req gen.CreateIngestRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -527,7 +647,7 @@ func (h *Handler) PostV1IngestSessionsSessionNumber(w http.ResponseWriter, r *ht
 		return
 	}
 
-	writeJSON(w, http.StatusAccepted, gen.CreateIngestResponse{IngestRunId: runID, Status: "queued"})
+	writeJSON(w, http.StatusAccepted, gen.CreateIngestResponse{IngestRunId: runID, Status: "queued", WorkflowId: workflowID})
 }
 
 func (h *Handler) GetV1IngestRunsIngestRunId(w http.ResponseWriter, r *http.Request, ingestRunId string) {
@@ -546,6 +666,34 @@ func (h *Handler) GetV1IngestRunsIngestRunId(w http.ResponseWriter, r *http.Requ
 		ParserVersion:       run.ParserVersion,
 		PagesTotal:          run.PagesTotal,
 		PagesFailed:         run.PagesFailed,
+	}
+
+	// If DB says running/queued, check Temporal for external termination.
+	if run.Status == "running" || run.Status == "queued" {
+		workflowID := wfinternal.IngestSessionWorkflowIDKey + run.ID
+		desc, err := h.temporal.DescribeWorkflowExecution(r.Context(), workflowID, "")
+		if err == nil && desc.WorkflowExecutionInfo != nil {
+			switch desc.WorkflowExecutionInfo.Status {
+			case enumspb.WORKFLOW_EXECUTION_STATUS_TERMINATED:
+				resp.Status = "terminated"
+				_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
+					ID:    run.ID,
+					Error: ptrOrNil("workflow terminated externally"),
+				})
+			case enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED:
+				resp.Status = "terminated"
+				_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
+					ID:    run.ID,
+					Error: ptrOrNil("workflow cancelled"),
+				})
+			case enumspb.WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
+				resp.Status = "failed"
+				_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
+					ID:    run.ID,
+					Error: ptrOrNil("workflow timed out"),
+				})
+			}
+		}
 	}
 	if run.Error != nil {
 		resp.Error = run.Error

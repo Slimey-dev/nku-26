@@ -668,6 +668,14 @@ func (s *Service) PersistDayContent(
 		}
 	}
 
+	// Purge stale utterances from previous runs.
+	if err := s.queries.DeleteStaleUtterances(ctx, dbsqlc.DeleteStaleUtterancesParams{
+		SessionDayID:  dayID,
+		LastSeenRunID: runID,
+	}); err != nil {
+		return err
+	}
+
 	// Upsert chunks.
 	for _, c := range chunks {
 		var agendaID *int64
@@ -687,6 +695,14 @@ func (s *Service) PersistDayContent(
 		}); err != nil {
 			return err
 		}
+	}
+
+	// Purge stale chunks from previous runs.
+	if err := s.queries.DeleteStaleAgendaChunks(ctx, dbsqlc.DeleteStaleAgendaChunksParams{
+		SessionDayID:  dayID,
+		LastSeenRunID: runID,
+	}); err != nil {
+		return err
 	}
 	return nil
 }
