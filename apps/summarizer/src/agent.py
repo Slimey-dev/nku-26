@@ -41,6 +41,7 @@ PRAVIDLA:
 - Nepiš politickou příslušnost poslanců, jen jejich jména.
 - Vládní pozici poslance piš pouze, pokud je relevantní pro pochopení jeho argumentů, jinak ji vynechej.
 - Drž chronologické pořadí bodů a projevů, jak se objevily v chunku.
+- Nepoužívej žádné emotikony.
 """
 
 SYNTHESIS_PROMPT = """\
@@ -64,7 +65,7 @@ Stručný popis (2–3 věty). [U{id}]
 Klíčové body návrhu.
 
 <details>
-<summary>💬 Reakce a diskuse ({N} příspěvků)</summary>
+<summary>Reakce a diskuse ({N} příspěvků)</summary>
 
 - **{Jméno}**: Postoj shrnutý do 2–3 vět. [U{id}]
 - …další příspěvky…
@@ -97,6 +98,7 @@ Klíčové body návrhu.
 - Nepiš politickou příslušnost poslanců, jen jejich jména.
 - Vládní pozici poslance piš pouze, pokud je relevantní pro pochopení jeho argumentů, jinak ji vynechej.
 - Body a projevy řaď v chronologickém pořadí, jak se objevily v briefings.
+- Nepoužívej žádné emotikony mimo Přijato / Zamítnuto v tabulce výsledků.
 """
 
 
