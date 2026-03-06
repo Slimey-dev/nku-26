@@ -20,9 +20,10 @@ const (
 	ScrapeSessionActivityName  = "scrape-session-dataset"
 	ScrapeMembersActivityName  = "scrape-members-dataset"
 
-	DiscoverSessionActivityName  = "discover-session"
-	FetchSpeechBatchActivityName = "fetch-speech-batch"
-	FinalizeIngestActivityName   = "finalize-ingest"
+	DiscoverSessionActivityName    = "discover-session"
+	FetchSpeechBatchActivityName   = "fetch-speech-batch"
+	ScrapeSessionVotesActivityName = "scrape-session-votes-dataset"
+	FinalizeIngestActivityName     = "finalize-ingest"
 )
 
 // --- Workflow input ---
@@ -65,6 +66,17 @@ type FinalizeIngestInput struct {
 	RunID         string `json:"run_id"`
 	TermNumber    int32  `json:"term_number"`
 	SessionNumber int32  `json:"session_number"`
+}
+
+type ScrapeSessionVotesInput struct {
+	RunID         string `json:"run_id"`
+	TermNumber    int32  `json:"term_number"`
+	SessionNumber int32  `json:"session_number"`
+}
+
+type ScrapeSessionVotesOutput struct {
+	Pages int `json:"pages"`
+	Votes int `json:"votes"`
 }
 
 type ScrapeSessionInput struct {
@@ -126,6 +138,19 @@ func IngestSessionWorkflow(ctx workflow.Context, input IngestSessionWorkflowInpu
 	)
 
 	if discoverOut.TotalPages <= 1 {
+		var voteScrapeOut ScrapeSessionVotesOutput
+		if err := workflow.ExecuteActivity(
+			workflow.WithActivityOptions(ctx, discoverOpts),
+			ScrapeSessionVotesActivityName,
+			ScrapeSessionVotesInput{
+				RunID:         input.RunID,
+				TermNumber:    input.TermNumber,
+				SessionNumber: input.SessionNumber,
+			},
+		).Get(ctx, &voteScrapeOut); err != nil {
+			return fmt.Errorf("scrape session votes: %w", err)
+		}
+
 		// Page 1 was already fetched in DiscoverSession; finalize.
 		if err := workflow.ExecuteActivity(
 			workflow.WithActivityOptions(ctx, discoverOpts),
@@ -171,6 +196,21 @@ func IngestSessionWorkflow(ctx workflow.Context, input IngestSessionWorkflowInpu
 	}
 
 	// Stage 3: Finalize
+	var voteScrapeOut ScrapeSessionVotesOutput
+	if err := workflow.ExecuteActivity(
+		workflow.WithActivityOptions(ctx, discoverOpts),
+		ScrapeSessionVotesActivityName,
+		ScrapeSessionVotesInput{
+			RunID:         input.RunID,
+			TermNumber:    input.TermNumber,
+			SessionNumber: input.SessionNumber,
+		},
+	).Get(ctx, &voteScrapeOut); err != nil {
+		return fmt.Errorf("scrape session votes: %w", err)
+	}
+	logger.Info("session votes scraped", "pages", voteScrapeOut.Pages, "votes", voteScrapeOut.Votes)
+
+	// Stage 4: Finalize
 	if err := workflow.ExecuteActivity(
 		workflow.WithActivityOptions(ctx, discoverOpts),
 		FinalizeIngestActivityName,
@@ -345,6 +385,45 @@ func (a *IngestActivities) ScrapeMembersDataset(ctx context.Context, input Scrap
 		Affiliations: len(dataset.MemberAffiliations),
 		Seats:        len(dataset.MemberSeats),
 	}, nil
+}
+
+func (a *IngestActivities) ScrapeSessionVotesDataset(ctx context.Context, input ScrapeSessionVotesInput) (*ScrapeSessionVotesOutput, error) {
+	run, err := a.Queries.GetIngestRunByID(ctx, input.RunID)
+	if err != nil {
+		return nil, fmt.Errorf("load ingest run: %w", err)
+	}
+
+	sourceRootURL := run.SourceRootUrl
+	if sourceRootURL == "" || strings.HasPrefix(sourceRootURL, "hlidac://") {
+		sourceRootURL = defaultPSPSourceRootURL(input.TermNumber)
+	}
+
+	res, err := a.Runner.RunWithInput(ctx, input.RunID+"-votes", map[string]any{
+		"job_type":        "session_votes_scrape",
+		"term_number":     input.TermNumber,
+		"session_number":  input.SessionNumber,
+		"source_root_url": sourceRootURL,
+	}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("run session_votes_scrape job: %w", err)
+	}
+	if res.Status != "completed" {
+		msg := res.Error
+		if msg == "" {
+			msg = "session_votes_scrape job did not complete"
+		}
+		return nil, fmt.Errorf("%s", msg)
+	}
+
+	dataset, err := ingest.LoadDataset(res.OutDir)
+	if err != nil {
+		return nil, fmt.Errorf("load vote dataset artifact: %w", err)
+	}
+	if err := a.Ingestor.PersistVoteDataset(ctx, input.RunID, dataset); err != nil {
+		return nil, fmt.Errorf("persist vote dataset: %w", err)
+	}
+
+	return &ScrapeSessionVotesOutput{Pages: len(dataset.Pages), Votes: len(dataset.Votes)}, nil
 }
 
 func (a *IngestActivities) DiscoverSession(ctx context.Context, input DiscoverSessionInput) (*DiscoverSessionOutput, error) {

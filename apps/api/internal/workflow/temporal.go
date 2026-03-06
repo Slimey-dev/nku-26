@@ -43,6 +43,7 @@ func NewWorkers(c client.Client, queries *dbsqlc.Queries, cfg config.Config) []w
 	w.RegisterActivityWithOptions(ingestActs.ScrapeMembersDataset, activity.RegisterOptions{Name: ScrapeMembersActivityName})
 	w.RegisterActivityWithOptions(ingestActs.DiscoverSession, activity.RegisterOptions{Name: DiscoverSessionActivityName})
 	w.RegisterActivityWithOptions(ingestActs.FetchSpeechBatch, activity.RegisterOptions{Name: FetchSpeechBatchActivityName})
+	w.RegisterActivityWithOptions(ingestActs.ScrapeSessionVotesDataset, activity.RegisterOptions{Name: ScrapeSessionVotesActivityName})
 	w.RegisterActivityWithOptions(ingestActs.FinalizeIngest, activity.RegisterOptions{Name: FinalizeIngestActivityName})
 
 	var aiClient *ai.Client

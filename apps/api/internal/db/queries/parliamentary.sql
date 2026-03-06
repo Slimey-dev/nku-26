@@ -324,6 +324,12 @@ SELECT COUNT(*)::bigint
 FROM votes
 WHERE session_id = $1;
 
+-- name: ListVoteIDsBySession :many
+SELECT id, psp_vote_id_g
+FROM votes
+WHERE session_id = $1
+ORDER BY vote_number_in_session;
+
 -- name: DeleteStaleUtterances :exec
 DELETE FROM utterances
 WHERE session_day_id = $1 AND last_seen_run_id <> $2;

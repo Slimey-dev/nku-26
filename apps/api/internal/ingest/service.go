@@ -561,6 +561,172 @@ func (s *Service) PersistPages(ctx context.Context, runID string, pages []Datase
 	return nil
 }
 
+// PersistVoteDataset persists agenda items, votes, vote totals, and ballots for a session.
+func (s *Service) PersistVoteDataset(ctx context.Context, runID string, dataset Dataset) error {
+	for _, page := range dataset.Pages {
+		if err := s.queries.UpsertIngestRunPage(ctx, dbsqlc.UpsertIngestRunPageParams{
+			IngestRunID:  runID,
+			Url:          page.URL,
+			HttpStatus:   page.HTTPStatus,
+			ContentHash:  page.ContentHash,
+			Encoding:     page.Encoding,
+			ContentBytes: page.ContentBytes,
+			ParseStatus:  page.ParseStatus,
+			ParseError:   page.ParseError,
+		}); err != nil {
+			return err
+		}
+	}
+
+	termID, err := s.queries.UpsertTerm(ctx, dbsqlc.UpsertTermParams{
+		TermNumber: dataset.Term.TermNumber,
+		Label:      dataset.Term.Label,
+		StartDate:  toDate(dataset.Term.StartDate),
+		EndDate:    toDate(dataset.Term.EndDate),
+	})
+	if err != nil {
+		return err
+	}
+
+	sessionStatus := dataset.Session.Status
+	sessionID, err := s.queries.UpsertSession(ctx, dbsqlc.UpsertSessionParams{
+		TermID:        termID,
+		SessionNumber: dataset.Session.SessionNumber,
+		Status:        &sessionStatus,
+		SourceUrl:     dataset.Session.SourceURL,
+		LastSeenRunID: runID,
+	})
+	if err != nil {
+		return err
+	}
+
+	agendaByAnchor := map[string]int64{}
+	for _, item := range dataset.AgendaItems {
+		anchor := toNonNilAnchor(item.SourceAnchor, item.SourceURL)
+		itemID, err := s.queries.UpsertAgendaItem(ctx, dbsqlc.UpsertAgendaItemParams{
+			SessionID:     sessionID,
+			AgendaNumber:  item.AgendaNumber,
+			Title:         item.Title,
+			IsProcedural:  item.IsProcedural,
+			SourceAnchor:  &anchor,
+			SourceUrl:     item.SourceURL,
+			LastSeenRunID: runID,
+		})
+		if err != nil {
+			return err
+		}
+		agendaByAnchor[anchor] = itemID
+	}
+
+	memberByPsp := map[int32]int64{}
+	for _, m := range dataset.Members {
+		memberID, err := s.queries.UpsertMember(ctx, dbsqlc.UpsertMemberParams{
+			PspPersonID:     m.PspPersonID,
+			FullName:        nonEmptyOrFallback(m.FullName, fmt.Sprintf("ID %d", m.PspPersonID)),
+			TitlesPrefix:    m.TitlesPrefix,
+			TitlesSuffix:    m.TitlesSuffix,
+			BirthDate:       toDate(m.BirthDate),
+			ElectoralRegion: m.ElectoralRegion,
+			CandidateParty:  m.CandidateParty,
+			ProfileUrl:      m.ProfileURL,
+			HlidacOsobaID:   nil,
+			LastSeenRunID:   runID,
+		})
+		if err != nil {
+			return err
+		}
+		memberByPsp[m.PspPersonID] = memberID
+	}
+
+	for _, a := range dataset.MemberAffiliations {
+		memberID, ok := memberByPsp[a.MemberPspPersonID]
+		if !ok {
+			continue
+		}
+		if _, err := s.queries.UpsertMemberAffiliation(ctx, dbsqlc.UpsertMemberAffiliationParams{
+			MemberID:        memberID,
+			AffiliationType: a.AffiliationType,
+			AffiliationName: a.AffiliationName,
+			ValidFrom:       toDate(a.ValidFrom),
+			ValidTo:         toDate(a.ValidTo),
+			SourceUrl:       a.SourceURL,
+			LastSeenRunID:   runID,
+		}); err != nil {
+			return err
+		}
+	}
+
+	voteByG := map[int32]int64{}
+	for _, v := range dataset.Votes {
+		var agendaID *int64
+		if v.AgendaSourceAnchor != nil {
+			if id, ok := agendaByAnchor[*v.AgendaSourceAnchor]; ok {
+				agendaID = &id
+			}
+		}
+		voteID, err := s.queries.UpsertVote(ctx, dbsqlc.UpsertVoteParams{
+			PspVoteIDG:          v.PspVoteIDG,
+			SessionID:           sessionID,
+			VoteNumberInSession: v.VoteNumberInSession,
+			AgendaItemID:        agendaID,
+			Title:               v.Title,
+			VotedAt:             toTimestamptz(v.VotedAt),
+			ResultLabel:         v.ResultLabel,
+			ResultPassed:        v.ResultPassed,
+			SourceVoteListUrl:   v.SourceVoteListURL,
+			SourceRollcallUrl:   v.SourceRollcallURL,
+			LastSeenRunID:       runID,
+		})
+		if err != nil {
+			return err
+		}
+		voteByG[v.PspVoteIDG] = voteID
+	}
+
+	for _, t := range dataset.VoteTotals {
+		voteID, ok := voteByG[t.PspVoteIDG]
+		if !ok {
+			continue
+		}
+		if _, err := s.queries.UpsertVoteTotals(ctx, dbsqlc.UpsertVoteTotalsParams{
+			VoteID:         voteID,
+			PresentCount:   t.PresentCount,
+			NeededCount:    t.NeededCount,
+			YesCount:       t.YesCount,
+			NoCount:        t.NoCount,
+			AbstainCount:   t.AbstainCount,
+			ExcusedCount:   t.ExcusedCount,
+			NotLoggedCount: t.NotLoggedCount,
+		}); err != nil {
+			return err
+		}
+	}
+
+	for _, b := range dataset.VoteBallots {
+		voteID, ok := voteByG[b.PspVoteIDG]
+		if !ok {
+			continue
+		}
+		memberID, ok := memberByPsp[b.MemberPspPersonID]
+		if !ok {
+			continue
+		}
+		if _, err := s.queries.UpsertVoteBallot(ctx, dbsqlc.UpsertVoteBallotParams{
+			VoteID:         voteID,
+			MemberID:       memberID,
+			ClubNameAtVote: b.ClubNameAtVote,
+			BallotCode:     b.BallotCode,
+			BallotLabel:    b.BallotLabel,
+			SourceUrl:      b.SourceURL,
+			LastSeenRunID:  runID,
+		}); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // PersistSessionMeta marks the run as running and upserts term, session, and agenda items.
 func (s *Service) PersistSessionMeta(ctx context.Context, runID string, term DatasetTerm, session DatasetSession, agendaItems []DatasetAgendaItem) error {
 	_ = s.queries.MarkIngestRunRunning(ctx, runID)
@@ -1141,6 +1307,17 @@ func (s *Service) FinalizeIngest(ctx context.Context, runID string, termNumber, 
 }
 
 func (s *Service) createSummaries(ctx context.Context, runID string, sessionID int64, sessionNumber int32, voteByG map[int32]int64, utteranceIDs []int64, chunkIDs []int64) error {
+	if len(voteByG) == 0 {
+		rows, err := s.queries.ListVoteIDsBySession(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		voteByG = make(map[int32]int64, len(rows))
+		for _, row := range rows {
+			voteByG[row.PspVoteIDG] = row.ID
+		}
+	}
+
 	utteranceCount, err := s.queries.CountUtterancesBySession(ctx, sessionID)
 	if err != nil {
 		return err

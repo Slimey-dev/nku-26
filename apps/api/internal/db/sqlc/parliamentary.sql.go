@@ -96,6 +96,38 @@ func (q *Queries) GetSessionByTermAndNumber(ctx context.Context, arg GetSessionB
 	return i, err
 }
 
+const listVoteIDsBySession = `-- name: ListVoteIDsBySession :many
+SELECT id, psp_vote_id_g
+FROM votes
+WHERE session_id = $1
+ORDER BY vote_number_in_session
+`
+
+type ListVoteIDsBySessionRow struct {
+	ID         int64 `json:"id"`
+	PspVoteIDG int32 `json:"psp_vote_id_g"`
+}
+
+func (q *Queries) ListVoteIDsBySession(ctx context.Context, sessionID int64) ([]ListVoteIDsBySessionRow, error) {
+	rows, err := q.db.Query(ctx, listVoteIDsBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVoteIDsBySessionRow
+	for rows.Next() {
+		var i ListVoteIDsBySessionRow
+		if err := rows.Scan(&i.ID, &i.PspVoteIDG); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const topSpeakersBySession = `-- name: TopSpeakersBySession :many
 SELECT
   COALESCE(m.full_name, u.speaker_label_raw, 'Neznámý řečník') AS speaker,

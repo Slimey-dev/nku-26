@@ -98,22 +98,30 @@ Deliverables:
 
 ### Now
 
-- [ ] add PSP org/reference schema tables and SQL upserts
-- [ ] extend ingest dataset structs for org/reference payloads
-- [ ] persist those payloads safely even when empty
-- [ ] document phase-by-phase build plan and mapping rules
+- [x] add PSP org/reference schema tables and SQL upserts
+- [x] extend ingest dataset structs for org/reference payloads
+- [x] persist those payloads safely even when empty
+- [x] document phase-by-phase build plan and mapping rules
 
 ### Next
 
-- [ ] add scraper/importer support for PSP organization data
-- [ ] define public `poslanci` OpenAPI schema
-- [ ] build `poslanci` read queries and endpoint
+- [x] add scraper/importer support for PSP organization data
+- [x] define public `poslanci` OpenAPI schema
+- [x] build `poslanci` read queries and endpoint
 
 ### After `poslanci`
 
-- [ ] improve structured session/steno/vote linkage
-- [ ] define public `jednani` OpenAPI schema
-- [ ] build `jednani` read queries and endpoint
+- [~] improve structured session/steno/vote linkage
+- [x] define public `jednani` OpenAPI schema
+- [x] build `jednani` read queries and endpoint
+
+## Current Progress Snapshot
+
+- shared PSP member/org reference storage is implemented and migrated
+- `poslanci` is live and populated from PSP roster/org data
+- `jednani` is live with session transcript output from Hlídač-backed ingest
+- PSP vote list import is now wired into session ingest, so `jednani.hlasovani` is populated
+- the next main gap is utterance-to-agenda linkage and session timing quality
 
 ## Implementation Notes
 
