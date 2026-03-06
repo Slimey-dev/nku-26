@@ -69,9 +69,9 @@ RETURNING id;
 
 -- name: UpsertMember :one
 INSERT INTO members (
-  psp_person_id, full_name, titles_prefix, titles_suffix, birth_date, electoral_region, candidate_party, profile_url, last_seen_run_id
+  psp_person_id, full_name, titles_prefix, titles_suffix, birth_date, electoral_region, candidate_party, profile_url, hlidac_osoba_id, last_seen_run_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (psp_person_id)
 DO UPDATE SET
   full_name = EXCLUDED.full_name,
@@ -81,6 +81,7 @@ DO UPDATE SET
   electoral_region = EXCLUDED.electoral_region,
   candidate_party = EXCLUDED.candidate_party,
   profile_url = EXCLUDED.profile_url,
+  hlidac_osoba_id = EXCLUDED.hlidac_osoba_id,
   last_seen_run_id = EXCLUDED.last_seen_run_id
 RETURNING id;
 
@@ -96,11 +97,38 @@ DO UPDATE SET
   last_seen_run_id = EXCLUDED.last_seen_run_id
 RETURNING id;
 
+-- name: UpsertMemberTermDetail :one
+INSERT INTO member_term_details (
+  member_id, term_number, electoral_region, candidate_party, source_url, last_seen_run_id
+)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (member_id, term_number)
+DO UPDATE SET
+  electoral_region = EXCLUDED.electoral_region,
+  candidate_party = EXCLUDED.candidate_party,
+  source_url = EXCLUDED.source_url,
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id;
+
+-- name: UpsertMemberSeatAssignment :one
+INSERT INTO member_seat_assignments (
+  member_id, term_number, seat_number, valid_from, valid_to, source_url, last_seen_run_id
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (member_id, term_number)
+DO UPDATE SET
+  seat_number = EXCLUDED.seat_number,
+  valid_from = EXCLUDED.valid_from,
+  valid_to = EXCLUDED.valid_to,
+  source_url = EXCLUDED.source_url,
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id;
+
 -- name: UpsertUtterance :one
 INSERT INTO utterances (
-  session_day_id, agenda_item_id, member_id, speaker_label_raw, speaker_role_raw, utterance_seq, text_raw, text_clean, source_speech_url, source_anchor, started_at, ended_at, audio_url, video_ref, last_seen_run_id
+  session_day_id, agenda_item_id, member_id, speaker_label_raw, speaker_role_raw, utterance_seq, text_raw, text_clean, source_speech_url, source_anchor, started_at, ended_at, audio_url, video_ref, hlidac_id, political_party, word_count, duration_seconds, last_seen_run_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 ON CONFLICT (session_day_id, source_speech_url, source_anchor)
 DO UPDATE SET
   agenda_item_id = EXCLUDED.agenda_item_id,
@@ -114,6 +142,10 @@ DO UPDATE SET
   ended_at = EXCLUDED.ended_at,
   audio_url = EXCLUDED.audio_url,
   video_ref = EXCLUDED.video_ref,
+  hlidac_id = EXCLUDED.hlidac_id,
+  political_party = EXCLUDED.political_party,
+  word_count = EXCLUDED.word_count,
+  duration_seconds = EXCLUDED.duration_seconds,
   last_seen_run_id = EXCLUDED.last_seen_run_id
 RETURNING id;
 
@@ -176,6 +208,19 @@ DO UPDATE SET
   ballot_code = EXCLUDED.ballot_code,
   ballot_label = EXCLUDED.ballot_label,
   source_url = EXCLUDED.source_url,
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id;
+
+-- name: UpsertMemberByHlidacId :one
+INSERT INTO members (
+  psp_person_id, full_name, titles_prefix, titles_suffix, birth_date, electoral_region, candidate_party, profile_url, hlidac_osoba_id, last_seen_run_id
+)
+VALUES ($1, $2, NULL, NULL, NULL, NULL, $3, '', $4, $5)
+ON CONFLICT (psp_person_id)
+DO UPDATE SET
+  full_name = EXCLUDED.full_name,
+  candidate_party = EXCLUDED.candidate_party,
+  hlidac_osoba_id = EXCLUDED.hlidac_osoba_id,
   last_seen_run_id = EXCLUDED.last_seen_run_id
 RETURNING id;
 

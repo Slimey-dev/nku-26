@@ -99,6 +99,34 @@ paths:
                 $ref: "#/components/schemas/SessionDaysResponse"
         "404":
           description: missing
+  /v1/sessions/{sessionNumber}/utterances:
+    get:
+      operationId: getV1SessionsSessionNumberUtterances
+      parameters:
+        - in: path
+          name: sessionNumber
+          required: true
+          schema:
+            type: integer
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 10000
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: session transcript
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionUtterancesResponse"
+        "404":
+          description: missing
   /v1/sessions/{sessionNumber}/votes:
     get:
       operationId: getV1SessionsSessionNumberVotes
@@ -187,6 +215,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MemberListResponse"
+  /v1/members/seats:
+    get:
+      operationId: getV1MembersSeats
+      parameters:
+        - in: query
+          name: term_number
+          schema:
+            type: integer
+            default: 10
+      responses:
+        "200":
+          description: member seat map
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberSeatMapResponse"
   /v1/members/{memberId}:
     get:
       operationId: getV1MembersMemberId
@@ -206,6 +250,22 @@ paths:
                 $ref: "#/components/schemas/MemberDetailResponse"
         "404":
           description: missing
+  /v1/members/scrape:
+    post:
+      operationId: postV1MembersScrape
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMemberScrapeRequest"
+      responses:
+        "202":
+          description: accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateMemberScrapeResponse"
   /v1/ingest/all:
     post:
       operationId: postV1IngestAll
@@ -278,6 +338,46 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CreateFactCheckResponse"
+  /v1/summarize/sessions/{sessionNumber}:
+    post:
+      operationId: postV1SummarizeSessionsSessionNumber
+      parameters:
+        - in: path
+          name: sessionNumber
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSummaryRunRequest"
+      responses:
+        "202":
+          description: accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateSummaryRunResponse"
+  /v1/summarize/runs/{summaryRunId}:
+    get:
+      operationId: getV1SummarizeRunsSummaryRunId
+      parameters:
+        - in: path
+          name: summaryRunId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: summary run status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummaryRunResponse"
+        "404":
+          description: missing
 components:
   schemas:
     HealthResponse:
@@ -344,6 +444,97 @@ components:
           format: date
         source_url:
           type: string
+    SessionUtterancesResponse:
+      type: object
+      required:
+        [
+          term_number,
+          session_number,
+          utterance_count,
+          day_count,
+          completeness,
+          utterances,
+        ]
+      properties:
+        term_number:
+          type: integer
+        session_number:
+          type: integer
+        utterance_count:
+          type: integer
+        day_count:
+          type: integer
+        completeness:
+          $ref: "#/components/schemas/SessionCompleteness"
+        utterances:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionUtteranceItem"
+    SessionCompleteness:
+      type: object
+      required: [has_ingest_run, status, pages_total, pages_failed]
+      properties:
+        has_ingest_run:
+          type: boolean
+        status:
+          type: string
+        pages_total:
+          type: integer
+          format: int64
+        pages_failed:
+          type: integer
+          format: int64
+        parser_version:
+          type: string
+          nullable: true
+        source_root_url:
+          type: string
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+    SessionUtteranceItem:
+      type: object
+      required: [id, utterance_seq, day_order, text, source_speech_url]
+      properties:
+        id:
+          type: integer
+          format: int64
+        utterance_seq:
+          type: integer
+        day_order:
+          type: integer
+        text:
+          type: string
+        source_speech_url:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        speaker_label:
+          type: string
+          nullable: true
+        speaker_role:
+          type: string
+          nullable: true
+        member_name:
+          type: string
+          nullable: true
+        member_party:
+          type: string
+          nullable: true
+        agenda_title:
+          type: string
+          nullable: true
     VoteListResponse:
       type: object
       required: [votes]
@@ -535,6 +726,47 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AffiliationItem"
+    MemberSeatMapResponse:
+      type: object
+      required: [term_number, members]
+      properties:
+        term_number:
+          type: integer
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberSeatItem"
+    MemberSeatItem:
+      type: object
+      required: [id, psp_person_id, full_name, profile_url]
+      properties:
+        id:
+          type: integer
+          format: int64
+        psp_person_id:
+          type: integer
+        full_name:
+          type: string
+        titles_prefix:
+          type: string
+          nullable: true
+        titles_suffix:
+          type: string
+          nullable: true
+        electoral_region:
+          type: string
+          nullable: true
+        candidate_party:
+          type: string
+          nullable: true
+        club_name:
+          type: string
+          nullable: true
+        seat_number:
+          type: integer
+          nullable: true
+        profile_url:
+          type: string
     AffiliationItem:
       type: object
       required: [affiliation_type, affiliation_name]
@@ -628,7 +860,7 @@ components:
         content_json:
           type: object
           nullable: true
-    CreateIngestRequest:
+    CreateSummaryRunRequest:
       type: object
       required: [term_number, mode]
       properties:
@@ -636,9 +868,103 @@ components:
           type: integer
         mode:
           type: string
-          enum: [full]
+          enum: [full, test]
+    CreateMemberScrapeRequest:
+      type: object
+      required: [term_number]
+      properties:
+        term_number:
+          type: integer
         source_root_url:
           type: string
+          nullable: true
+    CreateMemberScrapeResponse:
+      type: object
+      required:
+        [
+          run_id,
+          status,
+          workflow_id,
+          term_number,
+          source_root_url,
+          parser_version,
+        ]
+      properties:
+        run_id:
+          type: string
+        status:
+          type: string
+        workflow_id:
+          type: string
+        term_number:
+          type: integer
+        source_root_url:
+          type: string
+        parser_version:
+          type: string
+    CreateSummaryRunResponse:
+      type: object
+      required: [summary_run_id, status, workflow_id]
+      properties:
+        summary_run_id:
+          type: string
+        status:
+          type: string
+        workflow_id:
+          type: string
+    SummaryRunResponse:
+      type: object
+      required:
+        [
+          summary_run_id,
+          target_term,
+          target_session_number,
+          mode,
+          status,
+          completed_chunks,
+        ]
+      properties:
+        summary_run_id:
+          type: string
+        target_term:
+          type: integer
+        target_session_number:
+          type: integer
+        mode:
+          type: string
+        status:
+          type: string
+        current_stage:
+          type: string
+          nullable: true
+        total_chunks:
+          type: integer
+          nullable: true
+        completed_chunks:
+          type: integer
+        error:
+          type: string
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+    CreateIngestRequest:
+      type: object
+      required: [term_number, mode, obdobi]
+      properties:
+        term_number:
+          type: integer
+        obdobi:
+          type: integer
+          description: Parliamentary term year (e.g. 2025)
+        mode:
+          type: string
+          enum: [full]
     CreateIngestResponse:
       type: object
       required: [ingest_run_id, status, workflow_id]
@@ -692,6 +1018,18 @@ components:
         pages_failed:
           type: integer
           format: int64
+        members_count:
+          type: integer
+          format: int64
+          nullable: true
+        affiliations_count:
+          type: integer
+          format: int64
+          nullable: true
+        seats_count:
+          type: integer
+          format: int64
+          nullable: true
     BatchIngestResponse:
       type: object
       required: [runs]

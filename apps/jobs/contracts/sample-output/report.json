@@ -4,10 +4,11 @@
   "session_number": 1,
   "term_number": 10,
   "counts": {
-    "pages": 376,
+    "pages": 378,
     "days": 2,
     "agenda_items": 19,
-    "members": 203,
+    "members": 204,
+    "member_seats": 200,
     "utterances": 2754,
     "votes": 20,
     "vote_ballots": 3000

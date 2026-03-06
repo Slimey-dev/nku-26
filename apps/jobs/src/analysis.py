@@ -49,9 +49,23 @@ MONTH_REPLACEMENTS = {
     "prosince": "12.",
 }
 
+PARTY_NORMALIZATION = {
+    "ANO2011": "ANO 2011",
+    "ANO 2011": "ANO 2011",
+}
+
 
 def normalize_ws(value: str) -> str:
     return re.sub(r"\s+", " ", value or "").strip()
+
+
+def normalize_party_label(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = normalize_ws(value)
+    if normalized.startswith("Poslanecký klub "):
+        normalized = normalized.removeprefix("Poslanecký klub ")
+    return PARTY_NORMALIZATION.get(normalized, normalized) or None
 
 
 def parse_psp_person_id(url: str) -> int | None:
@@ -105,6 +119,14 @@ def is_noise_utterance_text(text: str) -> bool:
     return any(text.startswith(prefix) for prefix in NOISE_PREFIXES)
 
 
+def extract_labeled_value(text: str, label_pattern: str, next_label_patterns: tuple[str, ...]) -> str | None:
+    boundary = "|".join(next_label_patterns)
+    match = re.search(rf"{label_pattern}\s*(.+?)(?=\s*(?:{boundary})|$)", text)
+    if not match:
+        return None
+    return normalize_ws(match.group(1)) or None
+
+
 def select_speech_paragraphs(soup: BeautifulSoup):
     def has_any_class(tag, names: set[str]) -> bool:
         raw = tag.get("class")
@@ -132,6 +154,231 @@ def select_speech_paragraphs(soup: BeautifulSoup):
         selected.append(p)
 
     return selected
+
+
+def extract_member_ids_from_roster(soup: BeautifulSoup) -> list[int]:
+    member_ids: set[int] = set()
+    for link in soup.select('a[href*="detail.sqw?id="]'):
+        member_id = parse_psp_person_id(link.get("href", ""))
+        if member_id is not None:
+            member_ids.add(member_id)
+    return sorted(member_ids)
+
+
+def extract_members_from_directory_table(soup: BeautifulSoup, directory_url: str) -> dict[int, dict]:
+    members: dict[int, dict] = {}
+    for link in soup.select('a[href*="detail.sqw?id="]'):
+        member_id = parse_psp_person_id(link.get("href", ""))
+        row = link.find_parent("tr")
+        if member_id is None or row is None:
+            continue
+
+        data_cells = row.find_all("td")
+        if len(data_cells) < 2:
+            continue
+
+        current = members.get(member_id, {})
+        members[member_id] = {
+            "psp_person_id": member_id,
+            "full_name": current.get("full_name") or normalize_ws(link.get_text(" ")),
+            "electoral_region": normalize_ws(data_cells[0].get_text(" ")) or current.get("electoral_region"),
+            "club_name": normalize_party_label(data_cells[1].get_text(" ")) or current.get("club_name"),
+            "profile_url": urljoin(directory_url, link.get("href", "")),
+        }
+
+    return members
+
+
+def merge_member_directory_data(member: dict, directory_entry: dict) -> dict:
+    merged = dict(member)
+    if directory_entry.get("full_name") and (not merged.get("full_name") or str(merged.get("full_name", "")).startswith("ID ")):
+        merged["full_name"] = directory_entry["full_name"]
+    if directory_entry.get("electoral_region"):
+        merged["electoral_region"] = directory_entry["electoral_region"]
+    if directory_entry.get("profile_url"):
+        merged["profile_url"] = directory_entry["profile_url"]
+    return merged
+
+
+def ensure_directory_club_affiliation(
+    affiliations: list[dict], member_id: int, club_name: str | None, source_url: str
+) -> list[dict]:
+    if not club_name:
+        return affiliations
+
+    normalized = normalize_party_label(club_name)
+    for affiliation in affiliations:
+        if affiliation.get("affiliation_type") != "club":
+            continue
+        if normalize_party_label(affiliation.get("affiliation_name")) == normalized:
+            return affiliations
+
+    return affiliations + [
+        {
+            "member_psp_person_id": member_id,
+            "affiliation_type": "club",
+            "affiliation_name": normalized,
+            "valid_from": None,
+            "valid_to": None,
+            "source_url": source_url,
+        }
+    ]
+
+
+def parse_member_profile(member_id: int, profile_url: str, soup: BeautifulSoup) -> tuple[dict, list[dict], dict | None]:
+    h1 = soup.find("h1")
+    full_name = normalize_ws(h1.get_text(" ")) if h1 else f"ID {member_id}"
+    text = normalize_ws(soup.get_text(" "))
+
+    birth_match = re.search(r"Narozen[ao]:\s*(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})", text)
+    electoral_region = extract_labeled_value(
+        text,
+        r"Volební kraj:",
+        (r"Zvolen(?:a)? na kandidátce:", r"Seznam činností", r"Činnosti", r"Kontaktní informace"),
+    )
+    candidate_party = extract_labeled_value(
+        text,
+        r"Zvolen(?:a)? na kandidátce:",
+        (r"Seznam činností", r"Činnosti", r"Kontaktní informace", r"Volba volebního období", r"Klub", r"Místo ve Sněmovně"),
+    )
+    seat_source = None
+    seat_link = soup.find("a", title=re.compile(r"Sedadlo č\.\s*\d+"))
+    if seat_link and seat_link.get("title"):
+        seat_source = seat_link.get("title")
+    elif seat_link and seat_link.find("img", alt=re.compile(r"Sedadlo č\.\s*\d+")):
+        seat_source = seat_link.find("img").get("alt")
+    else:
+        seat_img = soup.find("img", alt=re.compile(r"Sedadlo č\.\s*\d+"))
+        if seat_img:
+            seat_source = seat_img.get("alt")
+    seat_match = re.search(r"Sedadlo č\.\s*(\d+)", seat_source or text)
+
+    member = {
+        "psp_person_id": member_id,
+        "full_name": full_name,
+        "titles_prefix": None,
+        "titles_suffix": None,
+        "birth_date": parse_cz_date_to_iso(birth_match.group(1)) if birth_match else None,
+        "electoral_region": electoral_region,
+        "candidate_party": normalize_party_label(candidate_party),
+        "profile_url": profile_url,
+    }
+
+    affiliations: list[dict] = []
+    club_heading = soup.find(lambda t: t.name in ["h2", "h3"] and normalize_ws(t.get_text(" ")).lower() == "klub")
+    if club_heading:
+        ul = club_heading.find_next_sibling("ul")
+        if ul:
+            for li in ul.find_all("li"):
+                li_text = normalize_ws(li.get_text(" "))
+                club_name = normalize_party_label(re.sub(r",.*$", "", li_text))
+                if not club_name:
+                    continue
+                date_match = re.search(r"od\s+(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})", li_text)
+                affiliations.append(
+                    {
+                        "member_psp_person_id": member_id,
+                        "affiliation_type": "club",
+                        "affiliation_name": club_name,
+                        "valid_from": parse_cz_date_to_iso(date_match.group(1)) if date_match else None,
+                        "valid_to": None,
+                        "source_url": profile_url,
+                    }
+                )
+
+    seat = None
+    if seat_match:
+        seat = {
+            "member_psp_person_id": member_id,
+            "seat_number": int(seat_match.group(1)),
+            "valid_from": None,
+            "valid_to": None,
+            "source_url": profile_url,
+        }
+
+    return member, affiliations, seat
+
+
+def scrape_member_roster(term_number: int, source_root_url: str) -> dict:
+    base = source_root_url.rstrip("/")
+    scraper = Scraper()
+    members: dict[int, dict] = {}
+    member_affiliations: list[dict] = []
+    member_seats: list[dict] = []
+
+    root = f"{urlparse(base).scheme}://{urlparse(base).netloc}"
+    directory_url = f"{root}/sqw/snem.sqw?P1=0&P2=0"
+    directory_html = scraper.fetch_html(directory_url)
+    directory_soup = BeautifulSoup(directory_html, "html.parser")
+    directory_members = extract_members_from_directory_table(directory_soup, directory_url)
+
+    for member_id, directory_entry in directory_members.items():
+        profile_url = directory_entry.get("profile_url") or f"{root}/sqw/detail.sqw?id={member_id}&o={term_number}&l=cz"
+        member = {
+            "psp_person_id": member_id,
+            "full_name": directory_entry.get("full_name") or f"ID {member_id}",
+            "titles_prefix": None,
+            "titles_suffix": None,
+            "birth_date": None,
+            "electoral_region": directory_entry.get("electoral_region"),
+            "candidate_party": None,
+            "profile_url": profile_url,
+        }
+        affiliations: list[dict] = []
+        seat = None
+
+        try:
+            member_html = scraper.fetch_html(profile_url)
+        except Exception:
+            member_html = ""
+        if member_html:
+            soup = BeautifulSoup(member_html, "html.parser")
+            member, affiliations, seat = parse_member_profile(member_id, profile_url, soup)
+
+        member = merge_member_directory_data(member, directory_entry)
+        affiliations = ensure_directory_club_affiliation(
+            affiliations,
+            member_id,
+            directory_entry.get("club_name"),
+            directory_url,
+        )
+
+        members[member_id] = member
+        member_affiliations.extend(affiliations)
+        if seat:
+            member_seats.append(seat)
+
+    print(
+        f"[scraper] member_roster_done members={len(members)} affiliations={len(member_affiliations)} seats={len(member_seats)}",
+        flush=True,
+    )
+
+    return {
+        "parser_version": PARSER_VERSION,
+        "term": {
+            "term_number": term_number,
+            "label": f"PS {term_number}",
+            "start_date": None,
+            "end_date": None,
+        },
+        "session": {
+            "session_number": 0,
+            "status": "manual_member_scrape",
+            "source_url": directory_url,
+        },
+        "session_days": [],
+        "agenda_items": [],
+        "day_agenda_refs": [],
+        "members": list(members.values()),
+        "member_affiliations": member_affiliations,
+        "member_seats": member_seats,
+        "utterances": [],
+        "agenda_chunks": [],
+        "votes": [],
+        "vote_totals": [],
+        "vote_ballots": [],
+        "pages": scraper.pages,
+    }
 
 
 class Scraper:
@@ -225,6 +472,14 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
     vote_ballots: list[dict] = []
     members: dict[int, dict] = {}
     member_affiliations: list[dict] = []
+    member_seats: list[dict] = []
+
+    root = f"{urlparse(base).scheme}://{urlparse(base).netloc}"
+    roster_url = f"{root}/sqw/hp.sqw?k=192"
+    roster_html = scraper.fetch_html(roster_url)
+    roster_soup = BeautifulSoup(roster_html, "html.parser")
+    for member_id in extract_member_ids_from_roster(roster_soup):
+        members.setdefault(member_id, {"psp_person_id": member_id})
 
     for a in session_soup.select("a[href]"):
         href = a.get("href", "")
@@ -423,7 +678,7 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
             heading = normalize_ws(h2.get_text(" "))
             if "(" not in heading:
                 continue
-            club_name = heading.split("(")[0].strip()
+            club_name = normalize_party_label(heading.split("(")[0].strip())
             ul = h2.find_next_sibling("ul")
             if not ul:
                 continue
@@ -453,7 +708,6 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
 
     print(f"[scraper] votes_done votes={len(votes)} ballots={len(vote_ballots)}", flush=True)
 
-    root = f"{urlparse(base).scheme}://{urlparse(base).netloc}"
     for member_id in list(members.keys()):
         profile_url = f"{root}/sqw/detail.sqw?id={member_id}&o={term_number}&l=cz"
         try:
@@ -461,57 +715,16 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
         except Exception:
             continue
         soup = BeautifulSoup(member_html, "html.parser")
-        h1 = soup.find("h1")
-        full_name = normalize_ws(h1.get_text(" ")) if h1 else f"ID {member_id}"
-        text = normalize_ws(soup.get_text(" "))
-        birth_match = re.search(r"Narozena?:\s*(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})", text)
-        region_match = re.search(r"Volební kraj:\s*([^:]+?)\s+Zvolen", text)
-        if not region_match:
-            region_match = re.search(r"Volební kraj:\s*([^:]+?)\s+Zvolena", text)
-        candidate_match = re.search(r"Zvolen[ay] na kandidátce:\s*([^\s<]+)", text)
+        member, affiliations, seat = parse_member_profile(member_id, profile_url, soup)
+        members[member_id] = member
+        member_affiliations.extend(affiliations)
+        if seat:
+            member_seats.append(seat)
 
-        members[member_id] = {
-            "psp_person_id": member_id,
-            "full_name": full_name,
-            "titles_prefix": None,
-            "titles_suffix": None,
-            "birth_date": parse_cz_date_to_iso(birth_match.group(1)) if birth_match else None,
-            "electoral_region": normalize_ws(region_match.group(1)) if region_match else None,
-            "candidate_party": normalize_ws(candidate_match.group(1)) if candidate_match else None,
-            "profile_url": profile_url,
-        }
-
-        club_heading = soup.find(lambda t: t.name in ["h2", "h3"] and normalize_ws(t.get_text(" ")).lower() == "klub")
-        if club_heading:
-            ul = club_heading.find_next_sibling("ul")
-            if ul:
-                for li in ul.find_all("li"):
-                    li_text = normalize_ws(li.get_text(" "))
-                    club_name = re.sub(r",.*$", "", li_text)
-                    date_match = re.search(r"od\s+(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})", li_text)
-                    member_affiliations.append(
-                        {
-                            "member_psp_person_id": member_id,
-                            "affiliation_type": "club",
-                            "affiliation_name": club_name,
-                            "valid_from": parse_cz_date_to_iso(date_match.group(1)) if date_match else None,
-                            "valid_to": None,
-                            "source_url": profile_url,
-                        }
-                    )
-        if members[member_id].get("candidate_party"):
-            member_affiliations.append(
-                {
-                    "member_psp_person_id": member_id,
-                    "affiliation_type": "candidate_party",
-                    "affiliation_name": members[member_id]["candidate_party"],
-                    "valid_from": None,
-                    "valid_to": None,
-                    "source_url": profile_url,
-                }
-            )
-
-    print(f"[scraper] members_done members={len(members)} affiliations={len(member_affiliations)}", flush=True)
+    print(
+        f"[scraper] members_done members={len(members)} affiliations={len(member_affiliations)} seats={len(member_seats)}",
+        flush=True,
+    )
 
     session_record = {
         "session_number": session_number,
@@ -539,6 +752,7 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
         "day_agenda_refs": day_agenda_refs,
         "members": list(members.values()),
         "member_affiliations": member_affiliations,
+        "member_seats": member_seats,
         "utterances": utterances,
         "agenda_chunks": agenda_chunks,
         "votes": votes,
@@ -577,11 +791,15 @@ def main() -> None:
         return
 
     payload = json.loads(input_json.read_text(encoding="utf-8"))
+    job_type = payload.get("job_type", "session_ingest")
     term_number = int(payload.get("term_number", 10))
     session_number = int(payload.get("session_number", 1))
     source_root_url = payload.get("source_root_url", "https://www.psp.cz/eknih/2025ps/stenprot")
 
-    dataset = scrape_session(term_number, session_number, source_root_url)
+    if job_type == "member_roster_scrape":
+        dataset = scrape_member_roster(term_number, source_root_url)
+    else:
+        dataset = scrape_session(term_number, session_number, source_root_url)
     dataset_path = artifacts_dir / "dataset.json"
     dataset_path.write_text(json.dumps(dataset, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -595,6 +813,7 @@ def main() -> None:
             "days": len(dataset["session_days"]),
             "agenda_items": len(dataset["agenda_items"]),
             "members": len(dataset["members"]),
+            "member_seats": len(dataset["member_seats"]),
             "utterances": len(dataset["utterances"]),
             "votes": len(dataset["votes"]),
             "vote_ballots": len(dataset["vote_ballots"]),

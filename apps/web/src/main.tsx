@@ -11,6 +11,10 @@ import {
 } from "@tanstack/react-router";
 import { AdminIngestPage } from "./pages/AdminIngest";
 import { AdminBatchIngestPage } from "./pages/AdminBatchIngest";
+import { AdminSummarizePage } from "./pages/AdminSummarize";
+import { SessionTranscriptBrowserPage } from "./pages/SessionTranscriptBrowser";
+import { MemberSeatMapPage } from "./pages/MemberSeatMap";
+import { MemberScrapePage } from "./pages/MemberScrape";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -32,6 +36,18 @@ function Layout() {
           </Link>
           <Link to="/admin/batch" className="text-accent">
             Ingest All
+          </Link>
+          <Link to="/admin/summarize" className="text-accent">
+            Summarize
+          </Link>
+          <Link to="/sessions" className="text-accent">
+            Transcripts
+          </Link>
+          <Link to="/seats" className="text-accent">
+            Seats
+          </Link>
+          <Link to="/admin/member-scrape" className="text-accent">
+            Refresh Members
           </Link>
         </nav>
       </header>
@@ -71,12 +87,36 @@ const adminBatchRoute = createRoute({
   path: "/admin/batch",
   component: AdminBatchIngestPage,
 });
+const adminSummarizeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/summarize",
+  component: AdminSummarizePage,
+});
+const sessionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sessions",
+  component: SessionTranscriptBrowserPage,
+});
+const seatsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/seats",
+  component: MemberSeatMapPage,
+});
+const memberScrapeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/member-scrape",
+  component: MemberScrapePage,
+});
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
   jobsRoute,
   adminIngestRoute,
   adminBatchRoute,
+  adminSummarizeRoute,
+  sessionsRoute,
+  seatsRoute,
+  memberScrapeRoute,
 ]);
 const router = createRouter({ routeTree });
 

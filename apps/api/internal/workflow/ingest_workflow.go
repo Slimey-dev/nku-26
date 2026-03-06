@@ -3,12 +3,13 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	dbsqlc "github.com/jakubdolezal/nku-26/internal/db/sqlc"
+	"github.com/jakubdolezal/nku-26/internal/hlidac"
 	"github.com/jakubdolezal/nku-26/internal/ingest"
-	"github.com/jakubdolezal/nku-26/internal/scraper"
-	"go.temporal.io/sdk/activity"
+	"github.com/jakubdolezal/nku-26/internal/jobs"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
@@ -16,12 +17,12 @@ import (
 const (
 	IngestTaskQueue            = "ingest-session-task-queue"
 	IngestSessionWorkflowIDKey = "ingest-run-"
+	ScrapeSessionActivityName  = "scrape-session-dataset"
+	ScrapeMembersActivityName  = "scrape-members-dataset"
 
-	DiscoverSessionActivityName = "discover-session"
-	ScrapeDayActivityName       = "scrape-day"
-	ScrapeVotesActivityName     = "scrape-votes"
-	ScrapeMembersActivityName   = "scrape-members"
-	FinalizeIngestActivityName  = "finalize-ingest"
+	DiscoverSessionActivityName  = "discover-session"
+	FetchSpeechBatchActivityName = "fetch-speech-batch"
+	FinalizeIngestActivityName   = "finalize-ingest"
 )
 
 // --- Workflow input ---
@@ -30,74 +31,70 @@ type IngestSessionWorkflowInput struct {
 	RunID         string `json:"run_id"`
 	TermNumber    int32  `json:"term_number"`
 	SessionNumber int32  `json:"session_number"`
-	SourceRootURL string `json:"source_root_url"`
+	Obdobi        int    `json:"obdobi"`
 }
 
 // --- Activity inputs / outputs ---
-// All outputs are small metadata only. Bulk data is persisted to the DB inside
-// each activity so we never exceed Temporal's 4 MB payload limit.
 
 type DiscoverSessionInput struct {
 	RunID         string `json:"run_id"`
-	SourceRootURL string `json:"source_root_url"`
 	TermNumber    int32  `json:"term_number"`
 	SessionNumber int32  `json:"session_number"`
+	Obdobi        int    `json:"obdobi"`
 }
 
 type DiscoverSessionOutput struct {
-	SessionURL    string                     `json:"session_url"`
-	DayLinks      []scraper.DayLink          `json:"day_links"`
-	AgendaItems   []ingest.DatasetAgendaItem `json:"agenda_items"`
-	DayAgendaRefs []ingest.DatasetAgendaRef  `json:"day_agenda_refs"`
+	TotalRecords int `json:"total_records"`
+	TotalPages   int `json:"total_pages"`
+	PageSize     int `json:"page_size"`
 }
 
-type ScrapeDayInput struct {
-	RunID         string                     `json:"run_id"`
-	DayURL        string                     `json:"day_url"`
-	DayOrder      int32                      `json:"day_order"`
-	TermNumber    int32                      `json:"term_number"`
-	SessionNumber int32                      `json:"session_number"`
-	SessionURL    string                     `json:"session_url"`
-	AgendaItems   []ingest.DatasetAgendaItem `json:"agenda_items"`
-	DayAgendaRefs []ingest.DatasetAgendaRef  `json:"day_agenda_refs"`
-}
-
-type ScrapeDayOutput struct {
-	DayURL    string  `json:"day_url"`
-	DayDate   *string `json:"day_date"`
-	DayOrder  int32   `json:"day_order"`
-	MemberIDs []int32 `json:"member_ids"`
-}
-
-type ScrapeVotesInput struct {
+type FetchSpeechBatchInput struct {
 	RunID         string `json:"run_id"`
-	SourceRootURL string `json:"source_root_url"`
-	SessionURL    string `json:"session_url"`
 	TermNumber    int32  `json:"term_number"`
 	SessionNumber int32  `json:"session_number"`
+	Obdobi        int    `json:"obdobi"`
+	Page          int    `json:"page"`
 }
 
-type ScrapeVotesOutput struct {
-	VoteCount int     `json:"vote_count"`
-	MemberIDs []int32 `json:"member_ids"`
-}
-
-type ScrapeMembersInput struct {
-	RunID         string  `json:"run_id"`
-	SourceRootURL string  `json:"source_root_url"`
-	TermNumber    int32   `json:"term_number"`
-	PspIDs        []int32 `json:"psp_ids"`
-}
-
-type ScrapeMembersOutput struct {
-	MemberCount int `json:"member_count"`
+type FetchSpeechBatchOutput struct {
+	RecordsFetched int `json:"records_fetched"`
 }
 
 type FinalizeIngestInput struct {
 	RunID         string `json:"run_id"`
 	TermNumber    int32  `json:"term_number"`
 	SessionNumber int32  `json:"session_number"`
-	SessionURL    string `json:"session_url"`
+}
+
+type ScrapeSessionInput struct {
+	RunID         string `json:"run_id"`
+	TermNumber    int32  `json:"term_number"`
+	SessionNumber int32  `json:"session_number"`
+}
+
+type ScrapeSessionOutput struct {
+	Pages      int `json:"pages"`
+	Members    int `json:"members"`
+	Utterances int `json:"utterances"`
+	Votes      int `json:"votes"`
+}
+
+type MemberScrapeWorkflowInput struct {
+	RunID      string `json:"run_id"`
+	TermNumber int32  `json:"term_number"`
+}
+
+type ScrapeMembersInput struct {
+	RunID      string `json:"run_id"`
+	TermNumber int32  `json:"term_number"`
+}
+
+type ScrapeMembersOutput struct {
+	Pages        int `json:"pages"`
+	Members      int `json:"members"`
+	Affiliations int `json:"affiliations"`
+	Seats        int `json:"seats"`
 }
 
 // --- Workflow ---
@@ -105,143 +102,58 @@ type FinalizeIngestInput struct {
 func IngestSessionWorkflow(ctx workflow.Context, input IngestSessionWorkflowInput) error {
 	logger := workflow.GetLogger(ctx)
 
-	// 1. Discover session: scrape index page, persist term/session/agenda.
-	discoverOpts := workflow.ActivityOptions{
-		StartToCloseTimeout: 2 * time.Minute,
+	scrapeOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 30 * time.Minute,
 		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
 	}
-	var discoverOut DiscoverSessionOutput
+	var scrapeOut ScrapeSessionOutput
 	if err := workflow.ExecuteActivity(
-		workflow.WithActivityOptions(ctx, discoverOpts),
-		DiscoverSessionActivityName,
-		DiscoverSessionInput{
+		workflow.WithActivityOptions(ctx, scrapeOpts),
+		ScrapeSessionActivityName,
+		ScrapeSessionInput{
 			RunID:         input.RunID,
-			SourceRootURL: input.SourceRootURL,
 			TermNumber:    input.TermNumber,
 			SessionNumber: input.SessionNumber,
 		},
-	).Get(ctx, &discoverOut); err != nil {
-		return fmt.Errorf("discover session: %w", err)
+	).Get(ctx, &scrapeOut); err != nil {
+		return fmt.Errorf("scrape session: %w", err)
 	}
-	logger.Info("session discovered",
-		"days", len(discoverOut.DayLinks),
-		"agenda_items", len(discoverOut.AgendaItems),
+	logger.Info("session ingested",
+		"pages", scrapeOut.Pages,
+		"members", scrapeOut.Members,
+		"utterances", scrapeOut.Utterances,
+		"votes", scrapeOut.Votes,
 	)
+	logger.Info("ingest completed", "run_id", input.RunID)
+	return nil
+}
 
-	// 2. Scrape days in parallel + votes concurrently.
-	dayOpts := workflow.ActivityOptions{
-		StartToCloseTimeout: 10 * time.Minute,
-		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
-	}
-	dayCtx := workflow.WithActivityOptions(ctx, dayOpts)
+func MemberScrapeWorkflow(ctx workflow.Context, input MemberScrapeWorkflowInput) error {
+	logger := workflow.GetLogger(ctx)
 
-	// Launch all day activities as futures (parallel).
-	dayFutures := make([]workflow.Future, len(discoverOut.DayLinks))
-	for i, dl := range discoverOut.DayLinks {
-		var dayRefs []ingest.DatasetAgendaRef
-		for _, ref := range discoverOut.DayAgendaRefs {
-			if ref.SourceURL == dl.URL {
-				dayRefs = append(dayRefs, ref)
-			}
-		}
-		dayFutures[i] = workflow.ExecuteActivity(dayCtx, ScrapeDayActivityName, ScrapeDayInput{
-			RunID:         input.RunID,
-			DayURL:        dl.URL,
-			DayOrder:      dl.Order,
-			TermNumber:    input.TermNumber,
-			SessionNumber: input.SessionNumber,
-			SessionURL:    discoverOut.SessionURL,
-			AgendaItems:   discoverOut.AgendaItems,
-			DayAgendaRefs: dayRefs,
-		})
-	}
-
-	// 3. Launch votes in parallel with days (no dependency).
-	voteOpts := workflow.ActivityOptions{
+	scrapeOpts := workflow.ActivityOptions{
 		StartToCloseTimeout: 15 * time.Minute,
 		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
 	}
-	voteFuture := workflow.ExecuteActivity(
-		workflow.WithActivityOptions(ctx, voteOpts),
-		ScrapeVotesActivityName,
-		ScrapeVotesInput{
-			RunID:         input.RunID,
-			SourceRootURL: input.SourceRootURL,
-			SessionURL:    discoverOut.SessionURL,
-			TermNumber:    input.TermNumber,
-			SessionNumber: input.SessionNumber,
-		},
-	)
-
-	// Collect day results.
-	days := make([]ScrapeDayOutput, len(discoverOut.DayLinks))
-	for i := range dayFutures {
-		if err := dayFutures[i].Get(ctx, &days[i]); err != nil {
-			return fmt.Errorf("scrape day %d (%s): %w", discoverOut.DayLinks[i].Order, discoverOut.DayLinks[i].URL, err)
-		}
-		logger.Info("day scraped", "day_order", days[i].DayOrder, "members_seen", len(days[i].MemberIDs))
-	}
-
-	// Collect vote results.
-	var votesOut ScrapeVotesOutput
-	if err := voteFuture.Get(ctx, &votesOut); err != nil {
-		return fmt.Errorf("scrape votes: %w", err)
-	}
-	logger.Info("votes scraped", "votes", votesOut.VoteCount)
-
-	// 4. Collect unique member IDs from days + votes.
-	memberSet := map[int32]struct{}{}
-	for _, d := range days {
-		for _, id := range d.MemberIDs {
-			memberSet[id] = struct{}{}
-		}
-	}
-	for _, id := range votesOut.MemberIDs {
-		memberSet[id] = struct{}{}
-	}
-	pspIDs := make([]int32, 0, len(memberSet))
-	for id := range memberSet {
-		pspIDs = append(pspIDs, id)
-	}
-
-	// 5. Scrape + persist member profiles.
-	memberOpts := workflow.ActivityOptions{
-		StartToCloseTimeout: 15 * time.Minute,
-		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
-	}
-	var membersOut ScrapeMembersOutput
+	var scrapeOut ScrapeMembersOutput
 	if err := workflow.ExecuteActivity(
-		workflow.WithActivityOptions(ctx, memberOpts),
+		workflow.WithActivityOptions(ctx, scrapeOpts),
 		ScrapeMembersActivityName,
 		ScrapeMembersInput{
-			RunID:         input.RunID,
-			SourceRootURL: input.SourceRootURL,
-			TermNumber:    input.TermNumber,
-			PspIDs:        pspIDs,
+			RunID:      input.RunID,
+			TermNumber: input.TermNumber,
 		},
-	).Get(ctx, &membersOut); err != nil {
+	).Get(ctx, &scrapeOut); err != nil {
 		return fmt.Errorf("scrape members: %w", err)
 	}
-	logger.Info("members scraped", "members", membersOut.MemberCount)
 
-	// 6. Finalize: create summary stubs, mark run complete.
-	finalizeOpts := workflow.ActivityOptions{
-		StartToCloseTimeout: 2 * time.Minute,
-		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
-	}
-	if err := workflow.ExecuteActivity(
-		workflow.WithActivityOptions(ctx, finalizeOpts),
-		FinalizeIngestActivityName,
-		FinalizeIngestInput{
-			RunID:         input.RunID,
-			TermNumber:    input.TermNumber,
-			SessionNumber: input.SessionNumber,
-			SessionURL:    discoverOut.SessionURL,
-		},
-	).Get(ctx, nil); err != nil {
-		return fmt.Errorf("finalize ingest: %w", err)
-	}
-	logger.Info("ingest completed", "run_id", input.RunID)
+	logger.Info("member scrape completed",
+		"run_id", input.RunID,
+		"pages", scrapeOut.Pages,
+		"members", scrapeOut.Members,
+		"affiliations", scrapeOut.Affiliations,
+		"seats", scrapeOut.Seats,
+	)
 	return nil
 }
 
@@ -250,222 +162,211 @@ func IngestSessionWorkflow(ctx workflow.Context, input IngestSessionWorkflowInpu
 type IngestActivities struct {
 	Queries  *dbsqlc.Queries
 	Ingestor *ingest.Service
+	Hlidac   *hlidac.Client
+	Runner   jobs.Runner
+}
+
+func (a *IngestActivities) ScrapeSessionDataset(ctx context.Context, input ScrapeSessionInput) (*ScrapeSessionOutput, error) {
+	run, err := a.Queries.GetIngestRunByID(ctx, input.RunID)
+	if err != nil {
+		return nil, fmt.Errorf("load ingest run: %w", err)
+	}
+
+	sourceRootURL := run.SourceRootUrl
+	if sourceRootURL == "" || strings.HasPrefix(sourceRootURL, "hlidac://") {
+		sourceRootURL = defaultPSPSourceRootURL(input.TermNumber)
+	}
+
+	_ = a.Queries.MarkIngestRunRunning(ctx, input.RunID)
+	res, err := a.Runner.RunWithInput(ctx, input.RunID, map[string]any{
+		"job_type":        "session_ingest",
+		"term_number":     input.TermNumber,
+		"session_number":  input.SessionNumber,
+		"source_root_url": sourceRootURL,
+	})
+	if err != nil {
+		_ = markRunFailed(a.Queries, input.RunID, err.Error())
+		return nil, fmt.Errorf("run session_ingest job: %w", err)
+	}
+	if res.Status != "completed" {
+		msg := res.Error
+		if msg == "" {
+			msg = "session_ingest job did not complete"
+		}
+		_ = markRunFailed(a.Queries, input.RunID, msg)
+		return nil, fmt.Errorf("%s", msg)
+	}
+
+	dataset, err := ingest.LoadDataset(res.OutDir)
+	if err != nil {
+		_ = markRunFailed(a.Queries, input.RunID, err.Error())
+		return nil, fmt.Errorf("load dataset artifact: %w", err)
+	}
+	if _, err := a.Ingestor.PersistRun(ctx, input.RunID, dataset); err != nil {
+		_ = markRunFailed(a.Queries, input.RunID, err.Error())
+		return nil, fmt.Errorf("persist scraped dataset: %w", err)
+	}
+	if err := a.Queries.MarkIngestRunCompleted(ctx, input.RunID); err != nil {
+		return nil, fmt.Errorf("mark ingest run completed: %w", err)
+	}
+
+	return &ScrapeSessionOutput{
+		Pages:      len(dataset.Pages),
+		Members:    len(dataset.Members),
+		Utterances: len(dataset.Utterances),
+		Votes:      len(dataset.Votes),
+	}, nil
+}
+
+func (a *IngestActivities) ScrapeMembersDataset(ctx context.Context, input ScrapeMembersInput) (*ScrapeMembersOutput, error) {
+	run, err := a.Queries.GetIngestRunByID(ctx, input.RunID)
+	if err != nil {
+		return nil, fmt.Errorf("load ingest run: %w", err)
+	}
+
+	sourceRootURL := run.SourceRootUrl
+	if sourceRootURL == "" {
+		sourceRootURL = defaultPSPSourceRootURL(input.TermNumber)
+	}
+
+	_ = a.Queries.MarkIngestRunRunning(ctx, input.RunID)
+	res, err := a.Runner.RunWithInput(ctx, input.RunID, map[string]any{
+		"job_type":        "member_roster_scrape",
+		"term_number":     input.TermNumber,
+		"source_root_url": sourceRootURL,
+	})
+	if err != nil {
+		_ = markRunFailed(a.Queries, input.RunID, err.Error())
+		return nil, fmt.Errorf("run member_roster_scrape job: %w", err)
+	}
+	if res.Status != "completed" {
+		msg := res.Error
+		if msg == "" {
+			msg = "member_roster_scrape job did not complete"
+		}
+		_ = markRunFailed(a.Queries, input.RunID, msg)
+		return nil, fmt.Errorf("%s", msg)
+	}
+
+	dataset, err := ingest.LoadDataset(res.OutDir)
+	if err != nil {
+		_ = markRunFailed(a.Queries, input.RunID, err.Error())
+		return nil, fmt.Errorf("load dataset artifact: %w", err)
+	}
+	if err := a.Ingestor.PersistMembersAndAffiliations(ctx, input.RunID, dataset.Term.TermNumber, dataset.Members, dataset.MemberAffiliations, dataset.MemberSeats); err != nil {
+		_ = markRunFailed(a.Queries, input.RunID, err.Error())
+		return nil, fmt.Errorf("persist member scrape dataset: %w", err)
+	}
+	if err := a.Ingestor.PersistPages(ctx, input.RunID, dataset.Pages); err != nil {
+		_ = markRunFailed(a.Queries, input.RunID, err.Error())
+		return nil, fmt.Errorf("persist member scrape pages: %w", err)
+	}
+	if err := a.Queries.MarkIngestRunCompleted(ctx, input.RunID); err != nil {
+		return nil, fmt.Errorf("mark ingest run completed: %w", err)
+	}
+
+	return &ScrapeMembersOutput{
+		Pages:        len(dataset.Pages),
+		Members:      len(dataset.Members),
+		Affiliations: len(dataset.MemberAffiliations),
+		Seats:        len(dataset.MemberSeats),
+	}, nil
 }
 
 func (a *IngestActivities) DiscoverSession(ctx context.Context, input DiscoverSessionInput) (*DiscoverSessionOutput, error) {
-	sc := scraper.New()
-	result, err := scraper.DiscoverSession(sc, input.SourceRootURL, input.SessionNumber)
+	// Fetch first page to get total count and persist first batch.
+	resp, err := a.Hlidac.FetchSessionSpeechesPage(ctx, input.Obdobi, int(input.SessionNumber), 1)
 	if err != nil {
-		return nil, err
+		_ = a.Ingestor.PersistPages(ctx, input.RunID, []ingest.DatasetPage{hlidacPageMeta(input.Obdobi, input.SessionNumber, 1, "failed", err.Error(), nil)})
+		return nil, fmt.Errorf("hlidac search page 1: %w", err)
 	}
+	_ = a.Ingestor.PersistPages(ctx, input.RunID, []ingest.DatasetPage{hlidacPageMeta(input.Obdobi, input.SessionNumber, 1, "ok", "", int32PtrFromInt(resp.Total))})
 
-	agendaItems := make([]ingest.DatasetAgendaItem, len(result.AgendaItems))
-	for i, ai := range result.AgendaItems {
-		agendaItems[i] = ingest.DatasetAgendaItem{
-			SourceAnchor: ai.SourceAnchor,
-			SourceURL:    ai.SourceURL,
-			AgendaNumber: ai.AgendaNumber,
-			Title:        ai.Title,
-			IsProcedural: ai.IsProcedural,
-		}
-	}
-	dayRefs := make([]ingest.DatasetAgendaRef, len(result.DayAgendaRef))
-	for i, ref := range result.DayAgendaRef {
-		dayRefs[i] = ingest.DatasetAgendaRef{
-			QAnchor:            ref.QAnchor,
-			SourceURL:          ref.SourceURL,
-			SequenceInDay:      ref.SequenceInDay,
-			AgendaSourceAnchor: ref.AgendaSourceAnchor,
-		}
-	}
+	// Mark run as running.
+	_ = a.Queries.MarkIngestRunRunning(ctx, input.RunID)
 
+	// Persist term + session meta.
 	term := ingest.DatasetTerm{
 		TermNumber: input.TermNumber,
-		Label:      fmt.Sprintf("PS %d", input.TermNumber),
+		Label:      fmt.Sprintf("Období %d", input.Obdobi),
 	}
+	sourceURL := fmt.Sprintf("https://api.hlidacstatu.cz/api/v2/datasety/stenozaznamy-psp/hledat?dotaz=schuze:%d+AND+obdobi:%d", input.SessionNumber, input.Obdobi)
 	session := ingest.DatasetSession{
 		SessionNumber: input.SessionNumber,
 		Status:        "known",
-		SourceURL:     result.SessionURL,
+		SourceURL:     sourceURL,
 	}
-	if err := a.Ingestor.PersistSessionMeta(ctx, input.RunID, term, session, agendaItems); err != nil {
-		return nil, err
+	if err := a.Ingestor.PersistSessionMeta(ctx, input.RunID, term, session, nil); err != nil {
+		return nil, fmt.Errorf("persist session meta: %w", err)
 	}
-	if err := a.Ingestor.PersistPages(ctx, input.RunID, toDatasetPages(sc.Pages())); err != nil {
-		activity.GetLogger(ctx).Warn("page persist failed", "error", err)
+
+	// Persist first page of speeches.
+	if len(resp.Results) > 0 {
+		speeches := stenoToSpeechRecords(resp.Results)
+		termID, sessionID, err := a.getTermAndSessionIDs(ctx, input.TermNumber, input.SessionNumber)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.Ingestor.PersistSpeechBatch(ctx, input.RunID, termID, sessionID, speeches); err != nil {
+			return nil, fmt.Errorf("persist first batch: %w", err)
+		}
 	}
+
+	pageSize := len(resp.Results)
+	if pageSize == 0 {
+		pageSize = 1
+	}
+	totalPages := (resp.Total + pageSize - 1) / pageSize
+
 	return &DiscoverSessionOutput{
-		SessionURL:    result.SessionURL,
-		DayLinks:      result.DayLinks,
-		AgendaItems:   agendaItems,
-		DayAgendaRefs: dayRefs,
+		TotalRecords: resp.Total,
+		TotalPages:   totalPages,
+		PageSize:     pageSize,
 	}, nil
 }
 
-func (a *IngestActivities) ScrapeDay(ctx context.Context, input ScrapeDayInput) (*ScrapeDayOutput, error) {
-	sc := scraper.New()
-	result, err := scraper.ScrapeDay(sc, input.DayURL, input.DayOrder)
+func (a *IngestActivities) FetchSpeechBatch(ctx context.Context, input FetchSpeechBatchInput) (*FetchSpeechBatchOutput, error) {
+	resp, err := a.Hlidac.FetchSessionSpeechesPage(ctx, input.Obdobi, int(input.SessionNumber), input.Page)
+	if err != nil {
+		_ = a.Ingestor.PersistPages(ctx, input.RunID, []ingest.DatasetPage{hlidacPageMeta(input.Obdobi, input.SessionNumber, input.Page, "failed", err.Error(), nil)})
+		return nil, fmt.Errorf("hlidac search page %d: %w", input.Page, err)
+	}
+	_ = a.Ingestor.PersistPages(ctx, input.RunID, []ingest.DatasetPage{hlidacPageMeta(input.Obdobi, input.SessionNumber, input.Page, "ok", "", respCount(resp.Results))})
+
+	if len(resp.Results) == 0 {
+		return &FetchSpeechBatchOutput{RecordsFetched: 0}, nil
+	}
+
+	speeches := stenoToSpeechRecords(resp.Results)
+	termID, sessionID, err := a.getTermAndSessionIDs(ctx, input.TermNumber, input.SessionNumber)
 	if err != nil {
 		return nil, err
 	}
-
-	utterances := make([]ingest.DatasetUtterance, len(result.Utterances))
-	for i, u := range result.Utterances {
-		utterances[i] = ingest.DatasetUtterance{
-			DayURL:             u.DayURL,
-			AgendaSourceAnchor: u.AgendaSourceAnchor,
-			MemberPspPersonID:  u.MemberPspPersonID,
-			SpeakerLabelRaw:    u.SpeakerLabelRaw,
-			SpeakerRoleRaw:     u.SpeakerRoleRaw,
-			UtteranceSeq:       u.UtteranceSeq,
-			TextRaw:            u.TextRaw,
-			TextClean:          u.TextClean,
-			SourceSpeechURL:    u.SourceSpeechURL,
-			SourceAnchor:       u.SourceAnchor,
-			AudioURL:           u.AudioURL,
-			VideoRef:           u.VideoRef,
-		}
-	}
-	chunks := make([]ingest.DatasetChunk, len(result.Chunks))
-	for i, c := range result.Chunks {
-		chunks[i] = ingest.DatasetChunk{
-			DayURL:             c.DayURL,
-			AgendaSourceAnchor: c.AgendaSourceAnchor,
-			ChunkSeq:           c.ChunkSeq,
-			TextRaw:            c.TextRaw,
-			TextClean:          c.TextClean,
-			SourceURL:          c.SourceURL,
-		}
+	if err := a.Ingestor.PersistSpeechBatch(ctx, input.RunID, termID, sessionID, speeches); err != nil {
+		return nil, fmt.Errorf("persist batch page %d: %w", input.Page, err)
 	}
 
-	if err := a.Ingestor.PersistDayContent(ctx, input.RunID,
-		input.TermNumber, input.SessionNumber, input.SessionURL,
-		input.DayURL, result.DayDate, input.DayOrder,
-		input.AgendaItems, input.DayAgendaRefs,
-		utterances, chunks,
-	); err != nil {
-		return nil, err
-	}
-	if err := a.Ingestor.PersistPages(ctx, input.RunID, toDatasetPages(sc.Pages())); err != nil {
-		activity.GetLogger(ctx).Warn("page persist failed", "error", err)
-	}
-	return &ScrapeDayOutput{
-		DayURL:    result.DayURL,
-		DayDate:   result.DayDate,
-		DayOrder:  result.DayOrder,
-		MemberIDs: result.MemberIDs,
-	}, nil
-}
-
-func (a *IngestActivities) ScrapeVotes(ctx context.Context, input ScrapeVotesInput) (*ScrapeVotesOutput, error) {
-	sc := scraper.New()
-	result, err := scraper.ScrapeVotes(sc, input.SourceRootURL, input.TermNumber, input.SessionNumber)
-	if err != nil {
-		return nil, err
-	}
-
-	votes := make([]ingest.DatasetVote, len(result.Votes))
-	for i, v := range result.Votes {
-		votes[i] = ingest.DatasetVote{
-			PspVoteIDG:          v.PspVoteIDG,
-			VoteNumberInSession: v.VoteNumberInSession,
-			AgendaSourceAnchor:  v.AgendaSourceAnchor,
-			Title:               v.Title,
-			VotedAt:             v.VotedAt,
-			ResultLabel:         v.ResultLabel,
-			ResultPassed:        v.ResultPassed,
-			SourceVoteListURL:   v.SourceVoteListURL,
-			SourceRollcallURL:   v.SourceRollcallURL,
-		}
-	}
-	totals := make([]ingest.DatasetVoteTotals, len(result.VoteTotals))
-	for i, t := range result.VoteTotals {
-		totals[i] = ingest.DatasetVoteTotals{
-			PspVoteIDG:     t.PspVoteIDG,
-			PresentCount:   t.PresentCount,
-			NeededCount:    t.NeededCount,
-			YesCount:       t.YesCount,
-			NoCount:        t.NoCount,
-			AbstainCount:   t.AbstainCount,
-			ExcusedCount:   t.ExcusedCount,
-			NotLoggedCount: t.NotLoggedCount,
-		}
-	}
-	ballots := make([]ingest.DatasetBallot, len(result.Ballots))
-	for i, b := range result.Ballots {
-		ballots[i] = ingest.DatasetBallot{
-			PspVoteIDG:        b.PspVoteIDG,
-			MemberPspPersonID: b.MemberPspPersonID,
-			ClubNameAtVote:    b.ClubNameAtVote,
-			BallotCode:        b.BallotCode,
-			BallotLabel:       b.BallotLabel,
-			SourceURL:         b.SourceURL,
-		}
-	}
-
-	if err := a.Ingestor.PersistVotesWithStubs(ctx, input.RunID,
-		input.TermNumber, input.SessionNumber, input.SessionURL,
-		votes, totals, ballots,
-	); err != nil {
-		return nil, err
-	}
-	if err := a.Ingestor.PersistPages(ctx, input.RunID, toDatasetPages(sc.Pages())); err != nil {
-		activity.GetLogger(ctx).Warn("page persist failed", "error", err)
-	}
-	return &ScrapeVotesOutput{
-		VoteCount: len(result.Votes),
-		MemberIDs: result.MemberIDs,
-	}, nil
-}
-
-func (a *IngestActivities) ScrapeMembers(ctx context.Context, input ScrapeMembersInput) (*ScrapeMembersOutput, error) {
-	sc := scraper.New()
-	result, err := scraper.ScrapeMembers(sc, input.SourceRootURL, input.TermNumber, input.PspIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	members := make([]ingest.DatasetMember, len(result.Members))
-	for i, m := range result.Members {
-		members[i] = ingest.DatasetMember{
-			PspPersonID:     m.PspPersonID,
-			FullName:        m.FullName,
-			TitlesPrefix:    m.TitlesPrefix,
-			TitlesSuffix:    m.TitlesSuffix,
-			BirthDate:       m.BirthDate,
-			ElectoralRegion: m.ElectoralRegion,
-			CandidateParty:  m.CandidateParty,
-			ProfileURL:      m.ProfileURL,
-		}
-	}
-	affiliations := make([]ingest.DatasetAffiliation, len(result.Affiliations))
-	for i, af := range result.Affiliations {
-		affiliations[i] = ingest.DatasetAffiliation{
-			MemberPspPersonID: af.MemberPspPersonID,
-			AffiliationType:   af.AffiliationType,
-			AffiliationName:   af.AffiliationName,
-			ValidFrom:         af.ValidFrom,
-			ValidTo:           af.ValidTo,
-			SourceURL:         af.SourceURL,
-		}
-	}
-
-	if err := a.Ingestor.PersistMembersAndAffiliations(ctx, input.RunID, members, affiliations); err != nil {
-		return nil, err
-	}
-	if err := a.Ingestor.PersistPages(ctx, input.RunID, toDatasetPages(sc.Pages())); err != nil {
-		activity.GetLogger(ctx).Warn("page persist failed", "error", err)
-	}
-	return &ScrapeMembersOutput{MemberCount: len(result.Members)}, nil
+	return &FetchSpeechBatchOutput{RecordsFetched: len(resp.Results)}, nil
 }
 
 func (a *IngestActivities) FinalizeIngest(ctx context.Context, input FinalizeIngestInput) error {
-	if err := a.Ingestor.FinalizeIngest(ctx, input.RunID, input.TermNumber, input.SessionNumber, input.SessionURL); err != nil {
+	sourceURL := fmt.Sprintf("https://api.hlidacstatu.cz/stenozaznamy-psp/obdobi/%d/schuze/%d", input.TermNumber, input.SessionNumber)
+	if err := a.Ingestor.FinalizeIngest(ctx, input.RunID, input.TermNumber, input.SessionNumber, sourceURL); err != nil {
 		_ = markRunFailed(a.Queries, input.RunID, err.Error())
 		return err
 	}
-	activity.GetLogger(ctx).Info("ingest finalized", "run_id", input.RunID)
 	return nil
+}
+
+func (a *IngestActivities) getTermAndSessionIDs(ctx context.Context, termNumber, sessionNumber int32) (int64, int64, error) {
+	row, err := a.Queries.GetSessionByTermAndNumber(ctx, dbsqlc.GetSessionByTermAndNumberParams{
+		TermNumber:    termNumber,
+		SessionNumber: sessionNumber,
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("get session: %w", err)
+	}
+	return row.TermID, row.ID, nil
 }
 
 func markRunFailed(q *dbsqlc.Queries, runID string, msg string) error {
@@ -475,18 +376,72 @@ func markRunFailed(q *dbsqlc.Queries, runID string, msg string) error {
 	})
 }
 
-func toDatasetPages(pages []scraper.PageMeta) []ingest.DatasetPage {
-	out := make([]ingest.DatasetPage, len(pages))
-	for i, p := range pages {
-		out[i] = ingest.DatasetPage{
-			URL:          p.URL,
-			HTTPStatus:   p.HTTPStatus,
-			ContentHash:  p.ContentHash,
-			Encoding:     p.Encoding,
-			ContentBytes: p.ContentBytes,
-			ParseStatus:  p.ParseStatus,
-			ParseError:   p.ParseError,
+func stenoToSpeechRecords(records []hlidac.StenoRecord) []ingest.SpeechRecord {
+	out := make([]ingest.SpeechRecord, len(records))
+	for i, r := range records {
+		out[i] = ingest.SpeechRecord{
+			HlidacId:        r.Id,
+			Poradi:          r.Poradi,
+			Date:            r.Datum,
+			CeleJmeno:       r.CeleJmeno,
+			OsobaId:         r.OsobaId,
+			Funkce:          r.Funkce,
+			Tema:            r.Tema,
+			Text:            r.Text,
+			PocetSlov:       r.PocetSlov,
+			DobaProslovuSec: r.DobaProslovuSec,
+			PolitickaStrana: r.PolitickaStrana,
+			URL:             r.URL,
 		}
 	}
 	return out
 }
+
+func hlidacPageMeta(obdobi int, sessionNumber int32, page int, parseStatus string, parseError string, contentBytes *int32) ingest.DatasetPage {
+	return ingest.DatasetPage{
+		URL:          fmt.Sprintf("https://api.hlidacstatu.cz/api/v2/datasety/stenozaznamy-psp/hledat?dotaz=schuze:%d+AND+obdobi:%d&strana=%d", sessionNumber, obdobi, page),
+		HTTPStatus:   hlidacStatusCode(parseStatus),
+		ContentHash:  nil,
+		Encoding:     nil,
+		ContentBytes: contentBytes,
+		ParseStatus:  parseStatus,
+		ParseError:   stringPtrOrNil(parseError),
+	}
+}
+
+func defaultPSPSourceRootURL(termNumber int32) string {
+	switch termNumber {
+	case 9:
+		return "https://www.psp.cz/eknih/2021ps/stenprot"
+	case 10:
+		return "https://www.psp.cz/eknih/2025ps/stenprot"
+	default:
+		return "https://www.psp.cz/eknih/2025ps/stenprot"
+	}
+}
+
+func hlidacStatusCode(parseStatus string) int32 {
+	if parseStatus == "ok" {
+		return httpStatusOK
+	}
+	return 0
+}
+
+func stringPtrOrNil(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func respCount[T any](items []T) *int32 {
+	count := int32(len(items))
+	return &count
+}
+
+func int32PtrFromInt(value int) *int32 {
+	converted := int32(value)
+	return &converted
+}
+
+const httpStatusOK int32 = 200

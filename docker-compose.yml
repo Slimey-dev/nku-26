@@ -48,8 +48,12 @@ services:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_NAMESPACE: default
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      HLIDAC_API_URL: ${HLIDAC_API_URL:-https://api.hlidacstatu.cz}
+      HLIDAC_API_KEY: ${HLIDAC_API_KEY:-}
       PYTHON_JOBS_IMAGE: nku26-jobs:local
       PYTHON_JOBS_WORK_ROOT: /tmp/nku26-jobs
+      SUMMARIZER_IMAGE: nku26-summarizer:local
+      SUMMARY_WORK_ROOT: /tmp/nku26-summary
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp:/tmp
@@ -75,6 +79,18 @@ services:
     volumes:
       - ./apps/jobs/contracts/sample-input:/work
       - ./apps/jobs/contracts/sample-output:/out
+
+  summarizer-base:
+    image: nku26-summarizer:local
+    build:
+      context: ./apps/summarizer
+      dockerfile: Dockerfile
+    command:
+      ["python", "/app/src/cli.py", "--input", "/work", "--output", "/out"]
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - /tmp:/tmp
 
   web:
     build:

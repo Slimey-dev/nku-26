@@ -12,6 +12,35 @@ FROM members m
 ORDER BY m.full_name
 LIMIT $1 OFFSET $2;
 
+-- name: ListMemberSeatsByTerm :many
+SELECT
+  m.id,
+  m.psp_person_id,
+  m.full_name,
+  m.titles_prefix,
+  m.titles_suffix,
+  COALESCE(mtd.electoral_region, m.electoral_region) AS electoral_region,
+  COALESCE(mtd.candidate_party, m.candidate_party) AS candidate_party,
+  m.profile_url,
+  msa.seat_number,
+  COALESCE(club.affiliation_name, '') AS club_name
+FROM members m
+LEFT JOIN member_term_details mtd
+  ON mtd.member_id = m.id AND mtd.term_number = $1
+LEFT JOIN member_seat_assignments msa
+  ON msa.member_id = m.id AND msa.term_number = $1
+LEFT JOIN LATERAL (
+  SELECT a.affiliation_name
+  FROM member_affiliations a
+  WHERE a.member_id = m.id
+    AND a.affiliation_type = 'club'
+    AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)
+  ORDER BY a.valid_from DESC NULLS LAST, a.id DESC
+  LIMIT 1
+) club ON TRUE
+WHERE mtd.member_id IS NOT NULL OR msa.member_id IS NOT NULL
+ORDER BY msa.seat_number ASC NULLS LAST, m.full_name ASC;
+
 -- name: ListMembersByParty :many
 SELECT
   m.id,

@@ -22,7 +22,13 @@ import (
 
 // Defines values for CreateIngestRequestMode.
 const (
-	Full CreateIngestRequestMode = "full"
+	CreateIngestRequestModeFull CreateIngestRequestMode = "full"
+)
+
+// Defines values for CreateSummaryRunRequestMode.
+const (
+	CreateSummaryRunRequestModeFull CreateSummaryRunRequestMode = "full"
+	CreateSummaryRunRequestModeTest CreateSummaryRunRequestMode = "test"
 )
 
 // Defines values for FactCheckItemVerdict.
@@ -73,6 +79,19 @@ type BallotItem struct {
 	MemberName  string  `json:"member_name"`
 }
 
+// BatchIngestResponse defines model for BatchIngestResponse.
+type BatchIngestResponse struct {
+	Runs []BatchIngestRunItem `json:"runs"`
+}
+
+// BatchIngestRunItem defines model for BatchIngestRunItem.
+type BatchIngestRunItem struct {
+	IngestRunId   string `json:"ingest_run_id"`
+	SessionNumber int    `json:"session_number"`
+	Status        string `json:"status"`
+	WorkflowId    string `json:"workflow_id"`
+}
+
 // CreateFactCheckRequest defines model for CreateFactCheckRequest.
 type CreateFactCheckRequest struct {
 	ClaimText     *string `json:"claim_text,omitempty"`
@@ -89,9 +108,11 @@ type CreateFactCheckResponse struct {
 
 // CreateIngestRequest defines model for CreateIngestRequest.
 type CreateIngestRequest struct {
-	Mode          CreateIngestRequestMode `json:"mode"`
-	SourceRootUrl *string                 `json:"source_root_url,omitempty"`
-	TermNumber    int                     `json:"term_number"`
+	Mode CreateIngestRequestMode `json:"mode"`
+
+	// Obdobi Parliamentary term year (e.g. 2025)
+	Obdobi     int `json:"obdobi"`
+	TermNumber int `json:"term_number"`
 }
 
 // CreateIngestRequestMode defines model for CreateIngestRequest.Mode.
@@ -104,17 +125,36 @@ type CreateIngestResponse struct {
 	WorkflowId  string `json:"workflow_id"`
 }
 
-// BatchIngestResponse defines model for BatchIngestResponse.
-type BatchIngestResponse struct {
-	Runs []BatchIngestRunItem `json:"runs"`
+// CreateMemberScrapeRequest defines model for CreateMemberScrapeRequest.
+type CreateMemberScrapeRequest struct {
+	SourceRootUrl *string `json:"source_root_url"`
+	TermNumber    int     `json:"term_number"`
 }
 
-// BatchIngestRunItem defines model for BatchIngestRunItem.
-type BatchIngestRunItem struct {
-	SessionNumber int    `json:"session_number"`
-	IngestRunId   string `json:"ingest_run_id"`
-	WorkflowId    string `json:"workflow_id"`
+// CreateMemberScrapeResponse defines model for CreateMemberScrapeResponse.
+type CreateMemberScrapeResponse struct {
+	ParserVersion string `json:"parser_version"`
+	RunId         string `json:"run_id"`
+	SourceRootUrl string `json:"source_root_url"`
 	Status        string `json:"status"`
+	TermNumber    int    `json:"term_number"`
+	WorkflowId    string `json:"workflow_id"`
+}
+
+// CreateSummaryRunRequest defines model for CreateSummaryRunRequest.
+type CreateSummaryRunRequest struct {
+	Mode       CreateSummaryRunRequestMode `json:"mode"`
+	TermNumber int                         `json:"term_number"`
+}
+
+// CreateSummaryRunRequestMode defines model for CreateSummaryRunRequest.Mode.
+type CreateSummaryRunRequestMode string
+
+// CreateSummaryRunResponse defines model for CreateSummaryRunResponse.
+type CreateSummaryRunResponse struct {
+	Status       string `json:"status"`
+	SummaryRunId string `json:"summary_run_id"`
+	WorkflowId   string `json:"workflow_id"`
 }
 
 // FactCheckItem defines model for FactCheckItem.
@@ -145,12 +185,15 @@ type HealthResponse struct {
 
 // IngestRunResponse defines model for IngestRunResponse.
 type IngestRunResponse struct {
+	AffiliationsCount   *int64     `json:"affiliations_count"`
 	Error               *string    `json:"error"`
 	FinishedAt          *time.Time `json:"finished_at"`
 	IngestRunId         string     `json:"ingest_run_id"`
+	MembersCount        *int64     `json:"members_count"`
 	PagesFailed         int64      `json:"pages_failed"`
 	PagesTotal          int64      `json:"pages_total"`
 	ParserVersion       string     `json:"parser_version"`
+	SeatsCount          *int64     `json:"seats_count"`
 	SourceRootUrl       string     `json:"source_root_url"`
 	StartedAt           *time.Time `json:"started_at"`
 	Status              string     `json:"status"`
@@ -189,6 +232,26 @@ type MemberListResponse struct {
 	Members []MemberItem `json:"members"`
 }
 
+// MemberSeatItem defines model for MemberSeatItem.
+type MemberSeatItem struct {
+	CandidateParty  *string `json:"candidate_party"`
+	ClubName        *string `json:"club_name"`
+	ElectoralRegion *string `json:"electoral_region"`
+	FullName        string  `json:"full_name"`
+	Id              int64   `json:"id"`
+	ProfileUrl      string  `json:"profile_url"`
+	PspPersonId     int     `json:"psp_person_id"`
+	SeatNumber      *int    `json:"seat_number"`
+	TitlesPrefix    *string `json:"titles_prefix"`
+	TitlesSuffix    *string `json:"titles_suffix"`
+}
+
+// MemberSeatMapResponse defines model for MemberSeatMapResponse.
+type MemberSeatMapResponse struct {
+	Members    []MemberSeatItem `json:"members"`
+	TermNumber int              `json:"term_number"`
+}
+
 // PartyVoteBreakdown defines model for PartyVoteBreakdown.
 type PartyVoteBreakdown struct {
 	BallotCode string `json:"ballot_code"`
@@ -200,6 +263,19 @@ type PartyVoteBreakdown struct {
 type ReadyResponse struct {
 	Checks map[string]string `json:"checks"`
 	Status string            `json:"status"`
+}
+
+// SessionCompleteness defines model for SessionCompleteness.
+type SessionCompleteness struct {
+	Error         *string    `json:"error"`
+	FinishedAt    *time.Time `json:"finished_at"`
+	HasIngestRun  bool       `json:"has_ingest_run"`
+	PagesFailed   int64      `json:"pages_failed"`
+	PagesTotal    int64      `json:"pages_total"`
+	ParserVersion *string    `json:"parser_version"`
+	SourceRootUrl *string    `json:"source_root_url"`
+	StartedAt     *time.Time `json:"started_at"`
+	Status        string     `json:"status"`
 }
 
 // SessionDay defines model for SessionDay.
@@ -229,6 +305,31 @@ type SessionListResponse struct {
 	Sessions []SessionItem `json:"sessions"`
 }
 
+// SessionUtteranceItem defines model for SessionUtteranceItem.
+type SessionUtteranceItem struct {
+	AgendaTitle     *string    `json:"agenda_title"`
+	DayOrder        int        `json:"day_order"`
+	Id              int64      `json:"id"`
+	MemberName      *string    `json:"member_name"`
+	MemberParty     *string    `json:"member_party"`
+	SourceSpeechUrl string     `json:"source_speech_url"`
+	SpeakerLabel    *string    `json:"speaker_label"`
+	SpeakerRole     *string    `json:"speaker_role"`
+	StartedAt       *time.Time `json:"started_at"`
+	Text            string     `json:"text"`
+	UtteranceSeq    int        `json:"utterance_seq"`
+}
+
+// SessionUtterancesResponse defines model for SessionUtterancesResponse.
+type SessionUtterancesResponse struct {
+	Completeness   SessionCompleteness    `json:"completeness"`
+	DayCount       int                    `json:"day_count"`
+	SessionNumber  int                    `json:"session_number"`
+	TermNumber     int                    `json:"term_number"`
+	UtteranceCount int                    `json:"utterance_count"`
+	Utterances     []SessionUtteranceItem `json:"utterances"`
+}
+
 // SummaryResponse defines model for SummaryResponse.
 type SummaryResponse struct {
 	ContentJson     *map[string]interface{} `json:"content_json"`
@@ -244,6 +345,21 @@ type SummaryResponseLanguage string
 
 // SummaryResponseType defines model for SummaryResponse.Type.
 type SummaryResponseType string
+
+// SummaryRunResponse defines model for SummaryRunResponse.
+type SummaryRunResponse struct {
+	CompletedChunks     int        `json:"completed_chunks"`
+	CurrentStage        *string    `json:"current_stage"`
+	Error               *string    `json:"error"`
+	FinishedAt          *time.Time `json:"finished_at"`
+	Mode                string     `json:"mode"`
+	StartedAt           *time.Time `json:"started_at"`
+	Status              string     `json:"status"`
+	SummaryRunId        string     `json:"summary_run_id"`
+	TargetSessionNumber int        `json:"target_session_number"`
+	TargetTerm          int        `json:"target_term"`
+	TotalChunks         *int       `json:"total_chunks"`
+}
 
 // VoteDetailResponse defines model for VoteDetailResponse.
 type VoteDetailResponse struct {
@@ -291,6 +407,11 @@ type GetV1MembersParams struct {
 	Offset *int    `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// GetV1MembersSeatsParams defines parameters for GetV1MembersSeats.
+type GetV1MembersSeatsParams struct {
+	TermNumber *int `form:"term_number,omitempty" json:"term_number,omitempty"`
+}
+
 // GetV1SessionsParams defines parameters for GetV1Sessions.
 type GetV1SessionsParams struct {
 	Limit  *int `form:"limit,omitempty" json:"limit,omitempty"`
@@ -312,11 +433,26 @@ type GetV1SessionsSessionNumberSummaryParams struct {
 // GetV1SessionsSessionNumberSummaryParamsType defines parameters for GetV1SessionsSessionNumberSummary.
 type GetV1SessionsSessionNumberSummaryParamsType string
 
+// GetV1SessionsSessionNumberUtterancesParams defines parameters for GetV1SessionsSessionNumberUtterances.
+type GetV1SessionsSessionNumberUtterancesParams struct {
+	Limit  *int `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
 // PostV1FactCheckJSONRequestBody defines body for PostV1FactCheck for application/json ContentType.
 type PostV1FactCheckJSONRequestBody = CreateFactCheckRequest
 
+// PostV1IngestAllJSONRequestBody defines body for PostV1IngestAll for application/json ContentType.
+type PostV1IngestAllJSONRequestBody = CreateIngestRequest
+
 // PostV1IngestSessionsSessionNumberJSONRequestBody defines body for PostV1IngestSessionsSessionNumber for application/json ContentType.
 type PostV1IngestSessionsSessionNumberJSONRequestBody = CreateIngestRequest
+
+// PostV1MembersScrapeJSONRequestBody defines body for PostV1MembersScrape for application/json ContentType.
+type PostV1MembersScrapeJSONRequestBody = CreateMemberScrapeRequest
+
+// PostV1SummarizeSessionsSessionNumberJSONRequestBody defines body for PostV1SummarizeSessionsSessionNumber for application/json ContentType.
+type PostV1SummarizeSessionsSessionNumberJSONRequestBody = CreateSummaryRunRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -342,6 +478,12 @@ type ServerInterface interface {
 	// (GET /v1/members)
 	GetV1Members(w http.ResponseWriter, r *http.Request, params GetV1MembersParams)
 
+	// (POST /v1/members/scrape)
+	PostV1MembersScrape(w http.ResponseWriter, r *http.Request)
+
+	// (GET /v1/members/seats)
+	GetV1MembersSeats(w http.ResponseWriter, r *http.Request, params GetV1MembersSeatsParams)
+
 	// (GET /v1/members/{memberId})
 	GetV1MembersMemberId(w http.ResponseWriter, r *http.Request, memberId int64)
 
@@ -357,8 +499,17 @@ type ServerInterface interface {
 	// (GET /v1/sessions/{sessionNumber}/summary)
 	GetV1SessionsSessionNumberSummary(w http.ResponseWriter, r *http.Request, sessionNumber int, params GetV1SessionsSessionNumberSummaryParams)
 
+	// (GET /v1/sessions/{sessionNumber}/utterances)
+	GetV1SessionsSessionNumberUtterances(w http.ResponseWriter, r *http.Request, sessionNumber int, params GetV1SessionsSessionNumberUtterancesParams)
+
 	// (GET /v1/sessions/{sessionNumber}/votes)
 	GetV1SessionsSessionNumberVotes(w http.ResponseWriter, r *http.Request, sessionNumber int)
+
+	// (GET /v1/summarize/runs/{summaryRunId})
+	GetV1SummarizeRunsSummaryRunId(w http.ResponseWriter, r *http.Request, summaryRunId string)
+
+	// (POST /v1/summarize/sessions/{sessionNumber})
+	PostV1SummarizeSessionsSessionNumber(w http.ResponseWriter, r *http.Request, sessionNumber int)
 
 	// (GET /v1/votes/{voteId})
 	GetV1VotesVoteId(w http.ResponseWriter, r *http.Request, voteId int64)
@@ -403,6 +554,16 @@ func (_ Unimplemented) GetV1Members(w http.ResponseWriter, r *http.Request, para
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (POST /v1/members/scrape)
+func (_ Unimplemented) PostV1MembersScrape(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /v1/members/seats)
+func (_ Unimplemented) GetV1MembersSeats(w http.ResponseWriter, r *http.Request, params GetV1MembersSeatsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (GET /v1/members/{memberId})
 func (_ Unimplemented) GetV1MembersMemberId(w http.ResponseWriter, r *http.Request, memberId int64) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -428,8 +589,23 @@ func (_ Unimplemented) GetV1SessionsSessionNumberSummary(w http.ResponseWriter, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (GET /v1/sessions/{sessionNumber}/utterances)
+func (_ Unimplemented) GetV1SessionsSessionNumberUtterances(w http.ResponseWriter, r *http.Request, sessionNumber int, params GetV1SessionsSessionNumberUtterancesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (GET /v1/sessions/{sessionNumber}/votes)
 func (_ Unimplemented) GetV1SessionsSessionNumberVotes(w http.ResponseWriter, r *http.Request, sessionNumber int) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /v1/summarize/runs/{summaryRunId})
+func (_ Unimplemented) GetV1SummarizeRunsSummaryRunId(w http.ResponseWriter, r *http.Request, summaryRunId string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /v1/summarize/sessions/{sessionNumber})
+func (_ Unimplemented) PostV1SummarizeSessionsSessionNumber(w http.ResponseWriter, r *http.Request, sessionNumber int) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -587,6 +763,47 @@ func (siw *ServerInterfaceWrapper) GetV1Members(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetV1Members(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1MembersScrape operation middleware
+func (siw *ServerInterfaceWrapper) PostV1MembersScrape(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1MembersScrape(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetV1MembersSeats operation middleware
+func (siw *ServerInterfaceWrapper) GetV1MembersSeats(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetV1MembersSeatsParams
+
+	// ------------- Optional query parameter "term_number" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "term_number", r.URL.Query(), &params.TermNumber)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "term_number", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetV1MembersSeats(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -776,6 +993,50 @@ func (siw *ServerInterfaceWrapper) GetV1SessionsSessionNumberSummary(w http.Resp
 	handler.ServeHTTP(w, r)
 }
 
+// GetV1SessionsSessionNumberUtterances operation middleware
+func (siw *ServerInterfaceWrapper) GetV1SessionsSessionNumberUtterances(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "sessionNumber" -------------
+	var sessionNumber int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sessionNumber", chi.URLParam(r, "sessionNumber"), &sessionNumber, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sessionNumber", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetV1SessionsSessionNumberUtterancesParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetV1SessionsSessionNumberUtterances(w, r, sessionNumber, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetV1SessionsSessionNumberVotes operation middleware
 func (siw *ServerInterfaceWrapper) GetV1SessionsSessionNumberVotes(w http.ResponseWriter, r *http.Request) {
 
@@ -792,6 +1053,56 @@ func (siw *ServerInterfaceWrapper) GetV1SessionsSessionNumberVotes(w http.Respon
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetV1SessionsSessionNumberVotes(w, r, sessionNumber)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetV1SummarizeRunsSummaryRunId operation middleware
+func (siw *ServerInterfaceWrapper) GetV1SummarizeRunsSummaryRunId(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "summaryRunId" -------------
+	var summaryRunId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "summaryRunId", chi.URLParam(r, "summaryRunId"), &summaryRunId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "summaryRunId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetV1SummarizeRunsSummaryRunId(w, r, summaryRunId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1SummarizeSessionsSessionNumber operation middleware
+func (siw *ServerInterfaceWrapper) PostV1SummarizeSessionsSessionNumber(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "sessionNumber" -------------
+	var sessionNumber int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sessionNumber", chi.URLParam(r, "sessionNumber"), &sessionNumber, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sessionNumber", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1SummarizeSessionsSessionNumber(w, r, sessionNumber)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -961,6 +1272,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/v1/members", wrapper.GetV1Members)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/members/scrape", wrapper.PostV1MembersScrape)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/members/seats", wrapper.GetV1MembersSeats)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/members/{memberId}", wrapper.GetV1MembersMemberId)
 	})
 	r.Group(func(r chi.Router) {
@@ -976,7 +1293,16 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/v1/sessions/{sessionNumber}/summary", wrapper.GetV1SessionsSessionNumberSummary)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/sessions/{sessionNumber}/utterances", wrapper.GetV1SessionsSessionNumberUtterances)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/sessions/{sessionNumber}/votes", wrapper.GetV1SessionsSessionNumberVotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/summarize/runs/{summaryRunId}", wrapper.GetV1SummarizeRunsSummaryRunId)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/summarize/sessions/{sessionNumber}", wrapper.PostV1SummarizeSessionsSessionNumber)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/votes/{voteId}", wrapper.GetV1VotesVoteId)
@@ -988,38 +1314,48 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 // Base64 encoded, gzipped, json marshaled Swagger object
 var swaggerSpec = []string{
 
-	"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",
-	"V9+vyPHu+L8AAAD//wEC4F+OMAAA",
+	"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",
 }
 
 // GetSwagger returns the content of the embedded swagger specification file

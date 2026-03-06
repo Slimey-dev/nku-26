@@ -60,3 +60,29 @@ WHERE d.session_id = (
 )
 ORDER BY d.day_order, u.utterance_seq
 LIMIT $3 OFFSET $4;
+
+-- name: GetAllUtterancesForSession :many
+SELECT
+  u.id,
+  u.utterance_seq,
+  u.text_clean,
+  u.speaker_label_raw,
+  u.started_at,
+  u.session_day_id,
+  u.agenda_item_id,
+  u.member_id,
+  m.full_name AS member_name,
+  m.candidate_party AS member_party,
+  a.agenda_number,
+  a.title AS agenda_title,
+  d.day_order,
+  d.day_date
+FROM utterances u
+JOIN session_days d ON d.id = u.session_day_id
+LEFT JOIN members m ON m.id = u.member_id
+LEFT JOIN agenda_items a ON a.id = u.agenda_item_id
+WHERE d.session_id = (
+  SELECT s.id FROM sessions s JOIN terms t ON t.id = s.term_id
+  WHERE t.term_number = $1 AND s.session_number = $2
+)
+ORDER BY d.day_order, u.utterance_seq;
