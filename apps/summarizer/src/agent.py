@@ -38,10 +38,13 @@ PRAVIDLA:
   napiš jen sekci Procedurální poznámky.
 - Piš výhradně česky.
 - Buď stručný ale přesný — neztrať důležité argumenty, čísla, návrhy.
+- Nepiš politickou příslušnost poslanců, jen jejich jména.
+- Vládní pozici poslance piš pouze, pokud je relevantní pro pochopení jeho argumentů, jinak ji vynechej.
+- Drž chronologické pořadí bodů a projevů, jak se objevily v chunku.
 """
 
 SYNTHESIS_PROMPT = """\
-Jsi expert na tvorbu souhrnů jednání Poslanecké sněmovny ČR. \
+Jsi politický expert na tvorbu souhrnů jednání Poslanecké sněmovny ČR. \
 Dostaneš sadu výtahů (briefings) z jednotlivých částí jednání. \
 Vytvoř z nich jeden ucelený strukturovaný souhrn celé schůze.
 
@@ -63,7 +66,7 @@ Klíčové body návrhu.
 <details>
 <summary>💬 Reakce a diskuse ({N} příspěvků)</summary>
 
-- **{Jméno}**: Postoj shrnutý do 1–2 vět. [U{id}]
+- **{Jméno}**: Postoj shrnutý do 2–3 vět. [U{id}]
 - …další příspěvky…
 
 </details>
@@ -90,6 +93,10 @@ Klíčové body návrhu.
 - Neutrálnost — nehodnoť postoje poslanců.
 - Piš výhradně česky.
 - Vrať POUZE markdown text souhrnu, nic jiného.
+- Buď stručný ale přesný — neztrať důležité argumenty, čísla, návrhy.
+- Nepiš politickou příslušnost poslanců, jen jejich jména.
+- Vládní pozici poslance piš pouze, pokud je relevantní pro pochopení jeho argumentů, jinak ji vynechej.
+- Body a projevy řaď v chronologickém pořadí, jak se objevily v briefings.
 """
 
 
