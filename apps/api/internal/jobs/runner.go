@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 )
 
 type Result struct {
@@ -21,11 +22,14 @@ type Runner struct {
 	WorkRoot string
 }
 
+// HeartbeatFunc is called periodically while a container is running.
+type HeartbeatFunc func()
+
 func (r Runner) Run(ctx context.Context, jobID string) (Result, error) {
-	return r.RunWithInput(ctx, jobID, nil)
+	return r.RunWithInput(ctx, jobID, nil, nil)
 }
 
-func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string]any) (Result, error) {
+func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string]any, heartbeat HeartbeatFunc) (Result, error) {
 	workDir := filepath.Join(r.WorkRoot, jobID, "work")
 	outDir := filepath.Join(r.WorkRoot, jobID, "out")
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
@@ -44,7 +48,7 @@ func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string
 				script = "/app/src/fact_check.py"
 			case "dataset_lookup":
 				script = "/app/src/dataset_lookup.py"
-			case "summary_chunk", "summary_day_merge", "summary_session_merge":
+			case "summarize_session":
 				script = "/app/src/cli.py"
 			}
 		}
@@ -60,7 +64,7 @@ func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string
 	// Mount workspace directory for summarizer jobs (read-only)
 	if input != nil {
 		if ws, ok := input["workspace"].(string); ok && ws != "" {
-			args = append(args, "-v", fmt.Sprintf("%s:/workspace:ro", ws))
+			args = append(args, "-v", fmt.Sprintf("%s:/workspace", ws))
 			// Rewrite workspace path in input to container mount point
 			input["workspace"] = "/workspace"
 		}
@@ -87,8 +91,32 @@ func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Env = os.Environ()
-	if err := cmd.Run(); err != nil {
+
+	// Start process and heartbeat while waiting
+	if err := cmd.Start(); err != nil {
 		return Result{Status: "failed", Error: err.Error(), OutDir: outDir}, nil
+	}
+
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+outer:
+	for {
+		select {
+		case err := <-waitCh:
+			if err != nil {
+				return Result{Status: "failed", Error: err.Error(), OutDir: outDir}, nil
+			}
+			break outer
+		case <-ticker.C:
+			if heartbeat != nil {
+				heartbeat()
+			}
+		case <-ctx.Done():
+			return Result{Status: "failed", Error: ctx.Err().Error(), OutDir: outDir}, nil
+		}
 	}
 
 	reportPath := filepath.Join(outDir, "report.json")

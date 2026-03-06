@@ -63,7 +63,15 @@ services:
     ports:
       - "8080:8080"
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/readyz"]
+      test:
+        [
+          "CMD",
+          "wget",
+          "--quiet",
+          "--tries=1",
+          "--spider",
+          "http://localhost:8080/readyz",
+        ]
       interval: 2s
       timeout: 5s
       retries: 60
@@ -74,6 +82,7 @@ services:
     build:
       context: ./apps/jobs
       dockerfile: Dockerfile
+    profiles: ["build"]
     command:
       ["python", "/app/src/analysis.py", "--input", "/work", "--output", "/out"]
     volumes:
@@ -85,8 +94,8 @@ services:
     build:
       context: ./apps/summarizer
       dockerfile: Dockerfile
-    command:
-      ["python", "/app/src/cli.py", "--input", "/work", "--output", "/out"]
+    profiles: ["build"]
+    command: ["/app/src/cli.py", "--help"]
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:

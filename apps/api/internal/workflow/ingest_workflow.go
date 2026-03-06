@@ -102,29 +102,91 @@ type ScrapeMembersOutput struct {
 func IngestSessionWorkflow(ctx workflow.Context, input IngestSessionWorkflowInput) error {
 	logger := workflow.GetLogger(ctx)
 
-	scrapeOpts := workflow.ActivityOptions{
-		StartToCloseTimeout: 30 * time.Minute,
+	// Stage 1: Discover session via Hlidac API (fetches page 1 + total count)
+	discoverOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 5 * time.Minute,
 		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
 	}
-	var scrapeOut ScrapeSessionOutput
+	var discoverOut DiscoverSessionOutput
 	if err := workflow.ExecuteActivity(
-		workflow.WithActivityOptions(ctx, scrapeOpts),
-		ScrapeSessionActivityName,
-		ScrapeSessionInput{
+		workflow.WithActivityOptions(ctx, discoverOpts),
+		DiscoverSessionActivityName,
+		DiscoverSessionInput{
+			RunID:         input.RunID,
+			TermNumber:    input.TermNumber,
+			SessionNumber: input.SessionNumber,
+			Obdobi:        input.Obdobi,
+		},
+	).Get(ctx, &discoverOut); err != nil {
+		return fmt.Errorf("discover session: %w", err)
+	}
+	logger.Info("session discovered",
+		"total_records", discoverOut.TotalRecords,
+		"total_pages", discoverOut.TotalPages,
+	)
+
+	if discoverOut.TotalPages <= 1 {
+		// Page 1 was already fetched in DiscoverSession; finalize.
+		if err := workflow.ExecuteActivity(
+			workflow.WithActivityOptions(ctx, discoverOpts),
+			FinalizeIngestActivityName,
+			FinalizeIngestInput{
+				RunID:         input.RunID,
+				TermNumber:    input.TermNumber,
+				SessionNumber: input.SessionNumber,
+			},
+		).Get(ctx, nil); err != nil {
+			return fmt.Errorf("finalize ingest: %w", err)
+		}
+		logger.Info("ingest completed (single page)", "run_id", input.RunID)
+		return nil
+	}
+
+	// Stage 2: Fan-out remaining pages (page 1 already done in Discover)
+	fetchOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 10 * time.Minute,
+		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
+	}
+	fetchCtx := workflow.WithActivityOptions(ctx, fetchOpts)
+
+	futures := make([]workflow.Future, 0, discoverOut.TotalPages-1)
+	for page := 2; page <= discoverOut.TotalPages; page++ {
+		f := workflow.ExecuteActivity(fetchCtx, FetchSpeechBatchActivityName, FetchSpeechBatchInput{
+			RunID:         input.RunID,
+			TermNumber:    input.TermNumber,
+			SessionNumber: input.SessionNumber,
+			Obdobi:        input.Obdobi,
+			Page:          page,
+		})
+		futures = append(futures, f)
+	}
+
+	totalFetched := discoverOut.TotalRecords // page 1 count approximation
+	for i, f := range futures {
+		var out FetchSpeechBatchOutput
+		if err := f.Get(ctx, &out); err != nil {
+			return fmt.Errorf("fetch speech batch page %d: %w", i+2, err)
+		}
+		totalFetched += out.RecordsFetched
+	}
+
+	// Stage 3: Finalize
+	if err := workflow.ExecuteActivity(
+		workflow.WithActivityOptions(ctx, discoverOpts),
+		FinalizeIngestActivityName,
+		FinalizeIngestInput{
 			RunID:         input.RunID,
 			TermNumber:    input.TermNumber,
 			SessionNumber: input.SessionNumber,
 		},
-	).Get(ctx, &scrapeOut); err != nil {
-		return fmt.Errorf("scrape session: %w", err)
+	).Get(ctx, nil); err != nil {
+		return fmt.Errorf("finalize ingest: %w", err)
 	}
-	logger.Info("session ingested",
-		"pages", scrapeOut.Pages,
-		"members", scrapeOut.Members,
-		"utterances", scrapeOut.Utterances,
-		"votes", scrapeOut.Votes,
+
+	logger.Info("ingest completed",
+		"run_id", input.RunID,
+		"total_fetched", totalFetched,
 	)
-	logger.Info("ingest completed", "run_id", input.RunID)
 	return nil
 }
 
@@ -183,7 +245,7 @@ func (a *IngestActivities) ScrapeSessionDataset(ctx context.Context, input Scrap
 		"term_number":     input.TermNumber,
 		"session_number":  input.SessionNumber,
 		"source_root_url": sourceRootURL,
-	})
+	}, nil)
 	if err != nil {
 		_ = markRunFailed(a.Queries, input.RunID, err.Error())
 		return nil, fmt.Errorf("run session_ingest job: %w", err)
@@ -234,7 +296,7 @@ func (a *IngestActivities) ScrapeMembersDataset(ctx context.Context, input Scrap
 		"job_type":        "member_roster_scrape",
 		"term_number":     input.TermNumber,
 		"source_root_url": sourceRootURL,
-	})
+	}, nil)
 	if err != nil {
 		_ = markRunFailed(a.Queries, input.RunID, err.Error())
 		return nil, fmt.Errorf("run member_roster_scrape job: %w", err)

@@ -11,7 +11,7 @@
     "member_seats": 200,
     "utterances": 2754,
     "votes": 20,
-    "vote_ballots": 3000
+    "vote_ballots": 4000
   },
   "dataset_path": "/out/artifacts/dataset.json"
 }
