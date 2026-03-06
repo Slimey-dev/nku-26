@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os/signal"
@@ -12,6 +13,7 @@ import (
 	"github.com/jakubdolezal/nku-26/internal/db"
 	"github.com/jakubdolezal/nku-26/internal/httpapi"
 	"github.com/jakubdolezal/nku-26/internal/workflow"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 )
 
@@ -33,7 +35,7 @@ func main() {
 	}
 	defer temporalClient.Close()
 	temporalWorker := workflow.NewWorker(temporalClient, dbStore.Queries, cfg)
-	if err := temporalWorker.Start(); err != nil {
+	if err := startTemporalWorkerWithRetry(ctx, temporalWorker.Start); err != nil {
 		log.Fatalf("temporal worker start: %v", err)
 	}
 	defer temporalWorker.Stop()
@@ -71,6 +73,30 @@ func connectTemporalWithRetry(ctx context.Context, cfg config.Config) (client.Cl
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func startTemporalWorkerWithRetry(ctx context.Context, start func() error) error {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		err := start()
+		if err == nil {
+			return nil
+		}
+
+		var nsNotFound *serviceerror.NamespaceNotFound
+		if !errors.As(err, &nsNotFound) {
+			return err
+		}
+
+		log.Printf("temporal worker start retry: %v", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-ticker.C:
 		}
 	}
