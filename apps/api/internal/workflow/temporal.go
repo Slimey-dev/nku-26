@@ -71,10 +71,14 @@ func NewWorkers(c client.Client, queries *dbsqlc.Queries, cfg config.Config) []w
 			SummarizerRunner: summarizerRunner,
 		}
 		sw.RegisterWorkflow(SummaryWorkflow)
+		sw.RegisterWorkflow(EnrichSummaryWorkflow)
 		sw.RegisterActivityWithOptions(summaryActs.PrepareWorkspace, activity.RegisterOptions{Name: PrepareWorkspaceActivityName})
 		sw.RegisterActivityWithOptions(summaryActs.RunSummarizer, activity.RegisterOptions{Name: RunSummarizerActivityName})
 		sw.RegisterActivityWithOptions(summaryActs.PersistResults, activity.RegisterOptions{Name: PersistSummaryResultsActivityName})
 		sw.RegisterActivityWithOptions(summaryActs.MarkSummaryRunCompleted, activity.RegisterOptions{Name: MarkSummaryRunCompletedActivityName})
+		sw.RegisterActivityWithOptions(summaryActs.FetchSummaryForEnrich, activity.RegisterOptions{Name: FetchSummaryForEnrichActivityName})
+		sw.RegisterActivityWithOptions(summaryActs.RunEnricher, activity.RegisterOptions{Name: RunEnricherActivityName})
+		sw.RegisterActivityWithOptions(summaryActs.PersistEnrichResults, activity.RegisterOptions{Name: PersistEnrichResultsActivityName})
 		workers = append(workers, sw)
 	}
 

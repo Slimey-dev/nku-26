@@ -34,11 +34,25 @@ def main() -> None:
     try:
         if job_type == "summarize_session":
             result = run_summarizer_agent(workspace)
-            # Write summary.md to output
+            # Write summary.md to output (enriched with web context)
             (output_dir / "summary.md").write_text(result["summary"], encoding="utf-8")
             # Write briefings.json (Haiku extraction outputs) to output
             _write_json(output_dir / "briefings.json", result["briefings"])
-            report["model"] = "haiku-4.5+sonnet-4.6"
+            # Write web_sources.json (web research results) to output
+            _write_json(output_dir / "web_sources.json", result.get("web_sources", []))
+            report["model"] = "haiku-4.5+sonnet-4.6+web-enriched"
+        elif job_type == "enrich_summary":
+            from enrich import run_enrichment
+            from agent import create_client
+
+            summary_markdown = config.get("summary_markdown", "")
+            if not summary_markdown:
+                raise ValueError("summary_markdown is required for enrich_summary")
+            client = create_client()
+            enriched_md, web_sources = run_enrichment(client, summary_markdown)
+            (output_dir / "summary.md").write_text(enriched_md, encoding="utf-8")
+            _write_json(output_dir / "web_sources.json", web_sources)
+            report["model"] = "sonnet-4.6+haiku-4.5+web-enriched"
         else:
             report["status"] = "failed"
             report["error"] = f"Unknown job_type: {job_type}"

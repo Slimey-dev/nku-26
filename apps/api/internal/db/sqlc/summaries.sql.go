@@ -62,6 +62,28 @@ func (q *Queries) CreateSummarySource(ctx context.Context, arg CreateSummarySour
 	return err
 }
 
+const createSummarySourceWithContext = `-- name: CreateSummarySourceWithContext :exec
+INSERT INTO summary_sources (summary_id, source_type, source_id, source_context)
+VALUES ($1, $2, $3, $4)
+`
+
+type CreateSummarySourceWithContextParams struct {
+	SummaryID     int64  `json:"summary_id"`
+	SourceType    string `json:"source_type"`
+	SourceID      int64  `json:"source_id"`
+	SourceContext []byte `json:"source_context"`
+}
+
+func (q *Queries) CreateSummarySourceWithContext(ctx context.Context, arg CreateSummarySourceWithContextParams) error {
+	_, err := q.db.Exec(ctx, createSummarySourceWithContext,
+		arg.SummaryID,
+		arg.SourceType,
+		arg.SourceID,
+		arg.SourceContext,
+	)
+	return err
+}
+
 const getNextSummaryVersion = `-- name: GetNextSummaryVersion :one
 SELECT COALESCE(MAX(version), 0)::int + 1 AS next_version
 FROM summaries
@@ -79,6 +101,41 @@ func (q *Queries) GetNextSummaryVersion(ctx context.Context, arg GetNextSummaryV
 	var next_version int32
 	err := row.Scan(&next_version)
 	return next_version, err
+}
+
+const getSummaryByID = `-- name: GetSummaryByID :one
+SELECT
+  s.id, s.session_id, s.summary_type, s.language, s.content_markdown,
+  sess.session_number, t.term_number
+FROM summaries s
+JOIN sessions sess ON sess.id = s.session_id
+JOIN terms t ON t.id = sess.term_id
+WHERE s.id = $1
+`
+
+type GetSummaryByIDRow struct {
+	ID              int64  `json:"id"`
+	SessionID       int64  `json:"session_id"`
+	SummaryType     string `json:"summary_type"`
+	Language        string `json:"language"`
+	ContentMarkdown string `json:"content_markdown"`
+	SessionNumber   int32  `json:"session_number"`
+	TermNumber      int32  `json:"term_number"`
+}
+
+func (q *Queries) GetSummaryByID(ctx context.Context, id int64) (GetSummaryByIDRow, error) {
+	row := q.db.QueryRow(ctx, getSummaryByID, id)
+	var i GetSummaryByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.SessionID,
+		&i.SummaryType,
+		&i.Language,
+		&i.ContentMarkdown,
+		&i.SessionNumber,
+		&i.TermNumber,
+	)
+	return i, err
 }
 
 const getSummaryBySessionTypeVersion = `-- name: GetSummaryBySessionTypeVersion :one

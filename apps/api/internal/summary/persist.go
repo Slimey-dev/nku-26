@@ -16,12 +16,14 @@ var utteranceRefRe = regexp.MustCompile(`\[U(\d+)\]`)
 
 // PersistSummaryResults reads the markdown summary, extracts [U{id}] references,
 // and persists everything to the summaries + summary_sources tables.
+// Web sources from web_sources.json are stored in summary_sources with source_type "web".
 func PersistSummaryResults(
 	ctx context.Context,
 	queries *dbsqlc.Queries,
 	workspacePath string,
 	summaryFile string,
 	briefingsFile string,
+	webSourcesFile string,
 	sessionID int64,
 	runID string,
 	summaryType string,
@@ -57,14 +59,20 @@ func PersistSummaryResults(
 		contentJSON = raw
 	}
 
+	// Determine model name based on whether web enrichment was used
+	modelName := "haiku-4.5+sonnet-4.6"
+	if webSourcesFile != "" {
+		modelName = "haiku-4.5+sonnet-4.6+web-enriched"
+	}
+
 	// Create summary record
 	summaryID, err := queries.CreateSummary(ctx, dbsqlc.CreateSummaryParams{
 		SessionID:          sessionID,
 		SummaryType:        summaryType,
 		Language:           "cs",
 		Version:            version,
-		ModelName:          "haiku-4.5+sonnet-4.6",
-		PromptVersion:      "v2-map-reduce",
+		ModelName:          modelName,
+		PromptVersion:      "v3-map-reduce-enrich",
 		ContentMarkdown:    markdown,
 		ContentJson:        contentJSON,
 		GeneratedFromRunID: runID,
@@ -92,6 +100,43 @@ func PersistSummaryResults(
 			SourceID:   utteranceID,
 		}); err != nil {
 			return fmt.Errorf("create summary source for U%d: %w", utteranceID, err)
+		}
+	}
+
+	// Persist web sources from web_sources.json
+	if webSourcesFile != "" {
+		raw, err := os.ReadFile(webSourcesFile)
+		if err != nil {
+			return fmt.Errorf("read web sources file: %w", err)
+		}
+		var webSources []struct {
+			URL       string `json:"url"`
+			Title     string `json:"title"`
+			CitedText string `json:"cited_text"`
+			Query     string `json:"query"`
+			Section   string `json:"section"`
+			Claim     string `json:"claim"`
+		}
+		if err := json.Unmarshal(raw, &webSources); err != nil {
+			return fmt.Errorf("parse web sources JSON: %w", err)
+		}
+		for _, ws := range webSources {
+			ctxJSON, _ := json.Marshal(map[string]string{
+				"url":        ws.URL,
+				"title":      ws.Title,
+				"cited_text": ws.CitedText,
+				"query":      ws.Query,
+				"section":    ws.Section,
+				"claim":      ws.Claim,
+			})
+			if err := queries.CreateSummarySourceWithContext(ctx, dbsqlc.CreateSummarySourceWithContextParams{
+				SummaryID:     summaryID,
+				SourceType:    "web",
+				SourceID:      0,
+				SourceContext: ctxJSON,
+			}); err != nil {
+				return fmt.Errorf("create web summary source for %s: %w", ws.URL, err)
+			}
 		}
 	}
 

@@ -142,10 +142,59 @@ func PrepareWorkspace(
 	}, nil
 }
 
+// OverlapUtterances is the number of utterances from the end of one chunk
+// that are repeated at the start of the next chunk for context continuity.
+const OverlapUtterances = 3
+
 type chunkData struct {
 	sb      strings.Builder
 	entries []ManifestEntry
 	line    int
+}
+
+// renderUtterance appends a single utterance to a chunkData and returns the ManifestEntry.
+func renderUtterance(ch *chunkData, u dbsqlc.GetAllUtterancesForSessionRow, showAgenda bool) ManifestEntry {
+	if showAgenda && u.AgendaTitle != nil {
+		agendaNum := ""
+		if u.AgendaNumber != nil {
+			agendaNum = fmt.Sprintf("Bod %d – ", *u.AgendaNumber)
+		}
+		ch.sb.WriteString(fmt.Sprintf("\n## %s%s\n\n", agendaNum, *u.AgendaTitle))
+		ch.line += 3
+	}
+
+	speaker := "Neznámý řečník"
+	if u.MemberName != "" {
+		speaker = u.MemberName
+	} else if u.SpeakerLabelRaw != "" {
+		speaker = u.SpeakerLabelRaw
+	}
+	party := ""
+	if u.MemberParty != nil {
+		party = fmt.Sprintf(" (%s)", *u.MemberParty)
+	}
+	timeStr := ""
+	if u.StartedAt.Valid {
+		timeStr = fmt.Sprintf(", %s", u.StartedAt.Time.Format("15:04"))
+	}
+
+	headerLine := ch.line + 1
+	ch.sb.WriteString(fmt.Sprintf("### [U%d] %s%s%s\n", u.ID, speaker, party, timeStr))
+	ch.line++
+	ch.sb.WriteString(u.TextClean)
+	ch.sb.WriteString("\n\n")
+	ch.line += strings.Count(u.TextClean, "\n") + 2
+
+	entry := ManifestEntry{
+		Line:         headerLine,
+		Type:         "utterance",
+		ID:           u.ID,
+		AgendaItemID: u.AgendaItemID,
+	}
+	if u.MemberID != nil {
+		entry.MemberID = u.MemberID
+	}
+	return entry
 }
 
 func writeDay(
@@ -161,74 +210,65 @@ func writeDay(
 		return nil, err
 	}
 
-	var chunks []chunkData
-	current := &chunkData{line: 0}
+	// Phase 1: determine split points (row indices where each chunk starts)
+	splitPoints := []int{0}
+	charCount := 0
 	currentAgenda := int64(-1)
-
-	for _, u := range rows {
+	for i, u := range rows {
 		agendaID := int64(0)
 		if u.AgendaItemID != nil {
 			agendaID = *u.AgendaItemID
 		}
-		if current.sb.Len() > MaxChunkChars && agendaID != currentAgenda && current.sb.Len() > 0 {
-			chunks = append(chunks, *current)
-			current = &chunkData{line: 0}
+		uLen := len(u.TextClean) + 80 // approximate header overhead
+		softOver := charCount > MaxChunkChars && agendaID != currentAgenda
+		hardOver := charCount > 2*MaxChunkChars
+		if (softOver || hardOver) && charCount > 0 {
+			splitPoints = append(splitPoints, i)
+			charCount = 0
 		}
 		currentAgenda = agendaID
-
-		if u.AgendaTitle != nil {
-			agendaNum := ""
-			if u.AgendaNumber != nil {
-				agendaNum = fmt.Sprintf("Bod %d – ", *u.AgendaNumber)
-			}
-			current.sb.WriteString(fmt.Sprintf("\n## %s%s\n\n", agendaNum, *u.AgendaTitle))
-			current.line += 3
-		}
-
-		speaker := "Neznámý řečník"
-		if u.MemberName != "" {
-			speaker = u.MemberName
-		} else if u.SpeakerLabelRaw != "" {
-			speaker = u.SpeakerLabelRaw
-		}
-		party := ""
-		if u.MemberParty != nil {
-			party = fmt.Sprintf(" (%s)", *u.MemberParty)
-		}
-		timeStr := ""
-		if u.StartedAt.Valid {
-			timeStr = fmt.Sprintf(", %s", u.StartedAt.Time.Format("15:04"))
-		}
-
-		headerLine := current.line + 1
-		current.sb.WriteString(fmt.Sprintf("### [U%d] %s%s%s\n", u.ID, speaker, party, timeStr))
-		current.line++
-		current.sb.WriteString(u.TextClean)
-		current.sb.WriteString("\n\n")
-		endLine := current.line + strings.Count(u.TextClean, "\n") + 2
-		current.line = endLine
-
-		entry := ManifestEntry{
-			Line:         headerLine,
-			Type:         "utterance",
-			ID:           u.ID,
-			AgendaItemID: u.AgendaItemID,
-		}
-		if u.MemberID != nil {
-			entry.MemberID = u.MemberID
-		}
-		current.entries = append(current.entries, entry)
+		charCount += uLen
 	}
 
-	if current.sb.Len() > 0 {
-		chunks = append(chunks, *current)
-	}
-
-	totalChunks := len(chunks)
+	// Phase 2: render each chunk with overlap
+	totalChunks := len(splitPoints)
 	var chunkInfos []ChunkInfo
 
-	for i, ch := range chunks {
-		chunkNum := i + 1
+	for ci := 0; ci < totalChunks; ci++ {
+		startIdx := splitPoints[ci]
+		endIdx := len(rows)
+		if ci+1 < totalChunks {
+			endIdx = splitPoints[ci+1]
+		}
+
+		ch := &chunkData{line: 0}
+
+		// Add overlap from previous chunk (last N utterances before startIdx)
+		overlapStart := startIdx - OverlapUtterances
+		if ci > 0 && overlapStart < splitPoints[ci-1] {
+			overlapStart = splitPoints[ci-1]
+		}
+		if ci > 0 && overlapStart < startIdx {
+			ch.sb.WriteString("<!-- overlap start -->\n")
+			ch.line++
+			for j := overlapStart; j < startIdx; j++ {
+				showAgenda := j == overlapStart || (rows[j].AgendaTitle != nil)
+				renderUtterance(ch, rows[j], showAgenda)
+			}
+			ch.sb.WriteString("<!-- overlap end -->\n\n")
+			ch.line += 2
+			// Don't add overlap entries to manifest (they belong to the previous chunk)
+		}
+
+		// Render the main content
+		for j := startIdx; j < endIdx; j++ {
+			showAgenda := rows[j].AgendaTitle != nil
+			entry := renderUtterance(ch, rows[j], showAgenda)
+			ch.entries = append(ch.entries, entry)
+		}
+
+		// Write chunk file
+		chunkNum := ci + 1
 		fileName := fmt.Sprintf("chunk_%03d.md", chunkNum)
 		relPath := filepath.Join(dayDir, fileName)
 

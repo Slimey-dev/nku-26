@@ -1397,6 +1397,52 @@ func (h *Handler) GetV1SummarizeRunsSummaryRunId(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// --- Enrich Summary ---
+
+func (h *Handler) PostV1EnrichSummariesSummaryId(w http.ResponseWriter, r *http.Request, summaryId int64) {
+	// Look up the existing summary
+	row, err := h.queries.GetSummaryByID(r.Context(), summaryId)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	runID := time.Now().UTC().Format("20060102150405.000000000")
+
+	if err := h.queries.CreateSummaryRun(r.Context(), dbsqlc.CreateSummaryRunParams{
+		ID:                  runID,
+		TargetTerm:          row.TermNumber,
+		TargetSessionNumber: row.SessionNumber,
+		Mode:                "enrich",
+	}); err != nil {
+		http.Error(w, "failed to create enrich run", http.StatusInternalServerError)
+		return
+	}
+
+	workflowID := wfinternal.EnrichWorkflowIDKey + runID
+	_, err = h.temporal.ExecuteWorkflow(r.Context(), client.StartWorkflowOptions{
+		ID:        workflowID,
+		TaskQueue: wfinternal.SummaryTaskQueue,
+	}, wfinternal.EnrichSummaryWorkflow, wfinternal.EnrichWorkflowInput{
+		SummaryID: summaryId,
+		RunID:     runID,
+	})
+	if err != nil {
+		_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{
+			ID:    runID,
+			Error: ptrOrNil("failed to start enrich workflow: " + err.Error()),
+		})
+		http.Error(w, "failed to start enrichment workflow", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, gen.CreateSummaryRunResponse{
+		SummaryRunId: runID,
+		Status:       "queued",
+		WorkflowId:   workflowID,
+	})
+}
+
 // --- Helpers ---
 
 const defaultTerm int32 = 10

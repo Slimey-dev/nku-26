@@ -17,6 +17,7 @@ from agent import (
     SYNTHESIS_PROMPT,
     create_client,
 )
+from enrich import run_enrichment
 
 logging.basicConfig(
     level=logging.INFO,
@@ -115,16 +116,18 @@ def synthesize_summary(client, briefings: list[str], session_number: str) -> str
 
 
 def run_summarizer_agent(workspace: str) -> dict:
-    """Run the two-pass summarizer pipeline.
+    """Run the three-pass summarizer pipeline.
 
     Pass 1: Extract briefings from each chunk (Haiku — cheap, parallel-ready)
     Pass 2: Synthesize all briefings into final summary (Sonnet — quality)
+    Pass 3: Web-search enrichment (Sonnet + Haiku sub-agents with web search)
 
     Args:
         workspace: Absolute path to workspace directory with chunk files.
 
     Returns:
-        Dict with 'summary' (markdown str) and 'briefings' (list of dicts).
+        Dict with 'summary' (markdown str), 'briefings' (list of dicts),
+        and 'web_sources' (list of dicts with url/title/cited_text).
     """
     client = create_client()
     t_start = time.monotonic()
@@ -152,15 +155,19 @@ def run_summarizer_agent(workspace: str) -> dict:
     briefing_texts = [b["content"] for b in briefings_data]
     summary_md = synthesize_summary(client, briefing_texts, session_number)
 
+    # Pass 3: Web enrichment
+    log.info("=== Pass 3: Web Enrichment ===")
+    enriched_md, web_sources = run_enrichment(client, summary_md)
+
     elapsed = time.monotonic() - t_start
     log.info(
-        "Pipeline finished | chunks=%d | %.0fs elapsed",
-        len(chunk_paths), elapsed,
+        "Pipeline finished | chunks=%d | web_sources=%d | %.0fs elapsed",
+        len(chunk_paths), len(web_sources), elapsed,
     )
 
-    # Write summary.md to workspace (for reference)
+    # Write summary.md to workspace (enriched version)
     summary_path = os.path.join(workspace, "summary.md")
     with open(summary_path, "w", encoding="utf-8") as f:
-        f.write(summary_md)
+        f.write(enriched_md)
 
-    return {"summary": summary_md, "briefings": briefings_data}
+    return {"summary": enriched_md, "briefings": briefings_data, "web_sources": web_sources}
