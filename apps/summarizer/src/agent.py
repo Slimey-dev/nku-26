@@ -1,112 +1,98 @@
-"""Claude Agent SDK agent configuration for parliamentary summarization."""
+"""Claude agent configuration for parliamentary session summarization.
+
+Two-pass map-reduce architecture:
+  Pass 1 (Haiku): Extract structured briefing from each chunk
+  Pass 2 (Sonnet): Synthesize all briefings into final summary
+"""
 
 from __future__ import annotations
 
 import anthropic
 
+EXTRACTION_MODEL = "claude-haiku-4-5-20251001"
+SYNTHESIS_MODEL = "claude-sonnet-4-6"
 
-SYSTEM_PROMPT_CHUNK = """\
-Jsi expert na analýzu jednání Poslanecké sněmovny Parlamentu ČR.
+EXTRACTION_PROMPT = """\
+Jsi analytik jednání Poslanecké sněmovny ČR. Dostaneš jeden chunk přepisu jednání.
 
-Máš přístup k souboru s přepisem části jednání (chunk). Soubor je ve formátu Markdown.
-- Každý projev začíná nadpisem ### s tagem [U{číslo}], jménem řečníka, stranou a časem.
-- Body jednání jsou nadpisy ## s číslem a názvem bodu.
-- V YAML hlavičce jsou metadata o schůzi, dni a číslo chunku.
+Extrahuj strukturovaný výtah v češtině s těmito sekcemi:
 
-Tvým úkolem je vytvořit strukturované shrnutí v češtině. Shrnutí musí:
-1. Identifikovat hlavní projednávané body a témata
-2. Pojmenovat klíčové argumenty a pozice řečníků
-3. Zachytit rozhodnutí, hlasování a závěry
-4. U každého tvrzení uvést přesnou referenci na zdrojový projev pomocí tagu [U{číslo}]
+## Projednávané body
+Pro každý bod jednání v chunku:
+- Číslo a název bodu
+- O co šlo (2–3 věty)
+- Navrhovatel a klíčové body návrhu
+- Hlavní argumenty pro a proti (s [U{id}] referencemi)
+- Výsledek (pokud je uveden): přijato/zamítnuto/odloženo, výsledek hlasování
 
-Výstup vytvoř PŘESNĚ v tomto JSON formátu (žádný jiný text):
-{
-  "summary_markdown": "## Shrnutí\\n\\nMarkdown text shrnutí...",
-  "references": [
-    {
-      "section": "Název sekce/tématu",
-      "claim": "Konkrétní tvrzení ze shrnutí",
-      "sources": [
-        {"file": "<název souboru>", "utterance_tag": "U42", "line_start": 10, "line_end": 30}
-      ]
-    }
-  ]
-}
+## Aktivní osoby
+Pro každou osobu, která se výrazně projevila:
+- Jméno (Strana): shrnutí pozice a argumentů (1–2 věty) [U{id}]
 
-DŮLEŽITÉ:
-- Každé tvrzení musí mít alespoň jednu referenci
-- Používej přesné tagy [U{číslo}] ze souboru
-- line_start a line_end jsou čísla řádků v souboru (1-indexed)
-- Piš výhradně česky
+## Procedurální poznámky
+Krátké body: přerušení, změny programu, organizační záležitosti.
+
+PRAVIDLA:
+- U KAŽDÉHO tvrzení uveď referenční tag [U{id}] z originálu.
+- Pokud chunk obsahuje jen procedurální záležitosti bez věcné diskuse, \
+  napiš jen sekci Procedurální poznámky.
+- Piš výhradně česky.
+- Buď stručný ale přesný — neztrať důležité argumenty, čísla, návrhy.
 """
 
-SYSTEM_PROMPT_DAY_MERGE = """\
-Jsi expert na analýzu jednání Poslanecké sněmovny Parlamentu ČR.
+SYNTHESIS_PROMPT = """\
+Jsi expert na tvorbu souhrnů jednání Poslanecké sněmovny ČR. \
+Dostaneš sadu výtahů (briefings) z jednotlivých částí jednání. \
+Vytvoř z nich jeden ucelený strukturovaný souhrn celé schůze.
 
-Máš k dispozici shrnutí jednotlivých chunků (částí) jednoho jednacího dne.
-Každé shrnutí je v JSON formátu se summary_markdown a references.
+## Cílová struktura
 
-Tvým úkolem je sloučit tato shrnutí do jednoho uceleného shrnutí dne. Musíš:
-1. Sloučit duplicitní témata a body jednání
-2. Zachovat chronologický průběh jednání
-3. Přenést a sloučit reference na zdrojové projevy
-4. Vytvořit koherentní text, ne jen zřetězení chunků
+# Shrnutí schůze č. {session_number}
 
-Máš také přístup k původním souborům s přepisy pro ověření detailů.
+## TL;DR
+Stručný přehled celé schůze v 3–5 větách.
 
-Výstup vytvoř PŘESNĚ v tomto JSON formátu (žádný jiný text):
-{
-  "summary_markdown": "## Shrnutí jednacího dne\\n\\n...",
-  "references": [
-    {
-      "section": "Název sekce",
-      "claim": "Tvrzení",
-      "sources": [{"file": "...", "utterance_tag": "U42", "line_start": 10, "line_end": 30}]
-    }
-  ]
-}
-"""
+## Klíčová témata
 
-SYSTEM_PROMPT_SESSION_MERGE = """\
-Jsi expert na analýzu jednání Poslanecké sněmovny Parlamentu ČR.
+### {Název tématu} [Bod {číslo}]
+Stručný popis (2–3 věty). [U{id}]
 
-Máš k dispozici shrnutí jednotlivých jednacích dnů schůze.
-Každé shrnutí je v JSON formátu se summary_markdown a references.
+**Navrhovatel**: {Jméno} ({Strana}) [U{id}]
+Klíčové body návrhu.
 
-Tvým úkolem je vytvořit celkové shrnutí schůze. Musíš:
-1. Vytvořit přehled celé schůze: hlavní body, klíčová rozhodnutí, důležité debaty
-2. Zachovat strukturu po dnech, ale spojit témata probíraná napříč dny
-3. Přenést a sloučit reference
-4. Na začátek přidat stručný executive summary (3-5 vět)
+<details>
+<summary>💬 Reakce a diskuse ({N} příspěvků)</summary>
 
-Máš přístup k původním souborům i denním shrnutím pro ověření.
+- **{Jméno}** ({Strana}): Postoj shrnutý do 1–2 vět. [U{id}]
+- …další příspěvky…
 
-Výstup vytvoř PŘESNĚ v tomto JSON formátu (žádný jiný text):
-{
-  "summary_markdown": "## Shrnutí schůze\\n\\n...",
-  "references": [
-    {
-      "section": "Název sekce",
-      "claim": "Tvrzení",
-      "sources": [{"file": "...", "utterance_tag": "U42", "line_start": 10, "line_end": 30}]
-    }
-  ]
-}
+</details>
+
+**Výsledek**: Přijato/Zamítnuto/Odloženo {hlasování}
+
+---
+
+## Přehled podle osob
+
+### {Jméno} ({Strana})
+- **{Téma}**: pozice shrnutá do 1 věty [U{id}]
+
+## Závěry a rozhodnutí schůze
+
+| Usnesení / rozhodnutí | Výsledek | Hlasování |
+|----------------------|----------|-----------|
+| {popis} | Přijato ✅ / Zamítnuto ❌ | {pro}-{proti} |
+
+## PRAVIDLA
+- Slučuj informace o stejných bodech z různých briefings do jedné sekce.
+- Reference [U{id}] zachovej — musí být dohledatelné, kdo co řekl.
+- Detaily a reakce skryj do <details> bloků.
+- Neutrálnost — nehodnoť postoje poslanců.
+- Piš výhradně česky.
+- Vrať POUZE markdown text souhrnu, nic jiného.
 """
 
 
 def create_client() -> anthropic.Anthropic:
     """Create an Anthropic client (reads ANTHROPIC_API_KEY from env)."""
     return anthropic.Anthropic()
-
-
-def get_system_prompt(task: str) -> str:
-    """Return the system prompt for the given task type."""
-    prompts = {
-        "chunk": SYSTEM_PROMPT_CHUNK,
-        "day_merge": SYSTEM_PROMPT_DAY_MERGE,
-        "session_merge": SYSTEM_PROMPT_SESSION_MERGE,
-    }
-    if task not in prompts:
-        raise ValueError(f"Unknown task type: {task}")
-    return prompts[task]

@@ -83,7 +83,7 @@ func (a *FactCheckActivities) RunFactCheck(ctx context.Context, input FactCheckW
 		res, err := a.Runner.RunWithInput(ctx, jobID, map[string]any{
 			"job_type": "fact_check",
 			"claim":    claim,
-		})
+		}, nil)
 
 		evidence := ""
 		if err == nil && res.Status == "completed" {

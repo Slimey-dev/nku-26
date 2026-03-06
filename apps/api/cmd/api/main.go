@@ -34,11 +34,14 @@ func main() {
 		log.Fatalf("temporal connect: %v", err)
 	}
 	defer temporalClient.Close()
-	temporalWorker := workflow.NewWorker(temporalClient, dbStore.Queries, cfg)
-	if err := startTemporalWorkerWithRetry(ctx, temporalWorker.Start); err != nil {
-		log.Fatalf("temporal worker start: %v", err)
+	temporalWorkers := workflow.NewWorkers(temporalClient, dbStore.Queries, cfg)
+	for _, tw := range temporalWorkers {
+		w := tw // capture
+		if err := startTemporalWorkerWithRetry(ctx, w.Start); err != nil {
+			log.Fatalf("temporal worker start: %v", err)
+		}
+		defer w.Stop()
 	}
-	defer temporalWorker.Stop()
 
 	h := httpapi.New(cfg, dbStore.Pool, dbStore.Queries, temporalClient)
 	server := &http.Server{

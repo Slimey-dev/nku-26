@@ -180,9 +180,10 @@ func (h *Handler) GetV1SessionsSessionNumberUtterances(w http.ResponseWriter, r 
 			DayOrder:        int(row.DayOrder),
 			Text:            row.TextClean,
 			SourceSpeechUrl: row.SourceSpeechUrl,
-			SpeakerLabel:    row.SpeakerLabelRaw,
+			SpeakerLabel:    ptrOrNil(row.SpeakerLabelRaw),
 			SpeakerRole:     row.SpeakerRoleRaw,
-			MemberName:      row.MemberName,
+			MemberName:      ptrOrNil(row.MemberName),
+			MemberParty:     row.PoliticalParty,
 			AgendaTitle:     row.AgendaTitle,
 		})
 		daySeen[row.DayOrder] = struct{}{}

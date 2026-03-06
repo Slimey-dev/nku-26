@@ -11,8 +11,8 @@ import (
 	dbsqlc "github.com/jakubdolezal/nku-26/internal/db/sqlc"
 )
 
-// MaxChunkChars is the target chunk size in characters (~100K).
-const MaxChunkChars = 100_000
+// MaxChunkChars is the target chunk size in characters (~30K).
+const MaxChunkChars = 30_000
 
 // WorkspaceResult is returned by PrepareWorkspace to the workflow.
 type WorkspaceResult struct {
@@ -58,6 +58,7 @@ type dayGroup struct {
 }
 
 // PrepareWorkspace exports session data from DB to structured Markdown files.
+// If maxChunks > 0, only that many chunks are written (for test mode).
 func PrepareWorkspace(
 	ctx context.Context,
 	queries *dbsqlc.Queries,
@@ -65,6 +66,7 @@ func PrepareWorkspace(
 	workflowID string,
 	termNumber int,
 	sessionNumber int,
+	maxChunks int,
 ) (*WorkspaceResult, error) {
 	wsPath := filepath.Join(workRoot, workflowID)
 
@@ -119,6 +121,10 @@ func PrepareWorkspace(
 			return nil, fmt.Errorf("write day %d: %w", dg.dayOrder, err)
 		}
 		allChunks = append(allChunks, chunks...)
+		if maxChunks > 0 && len(allChunks) >= maxChunks {
+			allChunks = allChunks[:maxChunks]
+			break
+		}
 	}
 
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
@@ -180,10 +186,10 @@ func writeDay(
 		}
 
 		speaker := "Neznámý řečník"
-		if u.MemberName != nil {
-			speaker = *u.MemberName
-		} else if u.SpeakerLabelRaw != nil {
-			speaker = *u.SpeakerLabelRaw
+		if u.MemberName != "" {
+			speaker = u.MemberName
+		} else if u.SpeakerLabelRaw != "" {
+			speaker = u.SpeakerLabelRaw
 		}
 		party := ""
 		if u.MemberParty != nil {

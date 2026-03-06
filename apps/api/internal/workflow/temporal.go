@@ -19,10 +19,12 @@ func NewClient(cfg config.Config) (client.Client, error) {
 	})
 }
 
-func NewWorker(c client.Client, queries *dbsqlc.Queries, cfg config.Config) worker.Worker {
-	w := worker.New(c, IngestTaskQueue, worker.Options{})
+func NewWorkers(c client.Client, queries *dbsqlc.Queries, cfg config.Config) []worker.Worker {
 	runner := jobs.Runner{Image: cfg.PythonJobsImage, WorkRoot: cfg.PythonJobsWorkRoot}
 	summarizerRunner := jobs.Runner{Image: cfg.SummarizerImage, WorkRoot: cfg.SummaryWorkRoot}
+
+	// Ingest worker
+	w := worker.New(c, IngestTaskQueue, worker.Options{})
 
 	// Ingest activities (Hlídač státu API)
 	var hlidacClient *hlidac.Client
@@ -48,21 +50,6 @@ func NewWorker(c client.Client, queries *dbsqlc.Queries, cfg config.Config) work
 		aiClient = ai.NewClient(cfg.AnthropicAPIKey)
 	}
 
-	// Summary workflow (Claude Agent SDK, file-based chunked pipeline)
-	if cfg.SummarizerImage != "" {
-		summaryActs := &SummaryActivities{
-			Queries:          queries,
-			SummarizerRunner: summarizerRunner,
-		}
-		w.RegisterWorkflow(SummaryWorkflow)
-		w.RegisterActivityWithOptions(summaryActs.PrepareWorkspace, activity.RegisterOptions{Name: PrepareWorkspaceActivityName})
-		w.RegisterActivityWithOptions(summaryActs.SummarizeChunk, activity.RegisterOptions{Name: SummarizeChunkActivityName})
-		w.RegisterActivityWithOptions(summaryActs.MergeDaySummary, activity.RegisterOptions{Name: MergeDaySummaryActivityName})
-		w.RegisterActivityWithOptions(summaryActs.MergeSessionSummary, activity.RegisterOptions{Name: MergeSessionSummaryActivityName})
-		w.RegisterActivityWithOptions(summaryActs.PersistResults, activity.RegisterOptions{Name: PersistSummaryResultsActivityName})
-		w.RegisterActivityWithOptions(summaryActs.MarkSummaryRunCompleted, activity.RegisterOptions{Name: MarkSummaryRunCompletedActivityName})
-	}
-
 	if aiClient != nil {
 		factCheckActs := &FactCheckActivities{
 			Queries: queries,
@@ -73,5 +60,22 @@ func NewWorker(c client.Client, queries *dbsqlc.Queries, cfg config.Config) work
 		w.RegisterActivityWithOptions(factCheckActs.RunFactCheck, activity.RegisterOptions{Name: RunFactCheckActivityName})
 	}
 
-	return w
+	workers := []worker.Worker{w}
+
+	// Summary worker on its own task queue
+	if cfg.SummarizerImage != "" {
+		sw := worker.New(c, SummaryTaskQueue, worker.Options{})
+		summaryActs := &SummaryActivities{
+			Queries:          queries,
+			SummarizerRunner: summarizerRunner,
+		}
+		sw.RegisterWorkflow(SummaryWorkflow)
+		sw.RegisterActivityWithOptions(summaryActs.PrepareWorkspace, activity.RegisterOptions{Name: PrepareWorkspaceActivityName})
+		sw.RegisterActivityWithOptions(summaryActs.RunSummarizer, activity.RegisterOptions{Name: RunSummarizerActivityName})
+		sw.RegisterActivityWithOptions(summaryActs.PersistResults, activity.RegisterOptions{Name: PersistSummaryResultsActivityName})
+		sw.RegisterActivityWithOptions(summaryActs.MarkSummaryRunCompleted, activity.RegisterOptions{Name: MarkSummaryRunCompletedActivityName})
+		workers = append(workers, sw)
+	}
+
+	return workers
 }
