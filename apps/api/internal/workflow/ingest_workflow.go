@@ -315,7 +315,19 @@ func (a *IngestActivities) ScrapeMembersDataset(ctx context.Context, input Scrap
 		_ = markRunFailed(a.Queries, input.RunID, err.Error())
 		return nil, fmt.Errorf("load dataset artifact: %w", err)
 	}
-	if err := a.Ingestor.PersistMembersAndAffiliations(ctx, input.RunID, dataset.Term.TermNumber, dataset.Members, dataset.MemberAffiliations, dataset.MemberSeats); err != nil {
+	if err := a.Ingestor.PersistMembersAndAffiliations(
+		ctx,
+		input.RunID,
+		dataset.Term.TermNumber,
+		dataset.Members,
+		dataset.MemberAffiliations,
+		dataset.MemberSeats,
+		dataset.OrganizationTypes,
+		dataset.Organizations,
+		dataset.OrganizationFunctions,
+		dataset.MemberOrganizationMemberships,
+		dataset.MemberOrganizationFunctions,
+	); err != nil {
 		_ = markRunFailed(a.Queries, input.RunID, err.Error())
 		return nil, fmt.Errorf("persist member scrape dataset: %w", err)
 	}

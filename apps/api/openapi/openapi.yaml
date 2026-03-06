@@ -231,6 +231,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MemberSeatMapResponse"
+  /v1/open-data/poslanci:
+    get:
+      operationId: getV1OpenDataPoslanci
+      parameters:
+        - in: query
+          name: term_number
+          schema:
+            type: integer
+            default: 10
+      responses:
+        "200":
+          description: grouped member open data export
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenDataPoslanciResponse"
   /v1/members/{memberId}:
     get:
       operationId: getV1MembersMemberId
@@ -767,6 +783,68 @@ components:
           nullable: true
         profile_url:
           type: string
+    OpenDataPoslanciResponse:
+      type: object
+      required: [strany]
+      properties:
+        strany:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpenDataParty"
+    OpenDataParty:
+      type: object
+      required: [nazev, zkratka, poslanci]
+      properties:
+        nazev:
+          type: string
+        zkratka:
+          type: string
+        poslanci:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpenDataDeputy"
+    OpenDataDeputy:
+      type: object
+      required:
+        [
+          jmeno,
+          prijmeni,
+          misto_v_psp,
+          foto_url,
+          kraj,
+          role,
+          vybory,
+          komise,
+          delegace,
+        ]
+      properties:
+        jmeno:
+          type: string
+        prijmeni:
+          type: string
+        misto_v_psp:
+          type: string
+        foto_url:
+          type: string
+        kraj:
+          type: string
+          nullable: true
+        role:
+          type: array
+          items:
+            type: string
+        vybory:
+          type: array
+          items:
+            type: string
+        komise:
+          type: array
+          items:
+            type: string
+        delegace:
+          type: array
+          items:
+            type: string
     AffiliationItem:
       type: object
       required: [affiliation_type, affiliation_name]

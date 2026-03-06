@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	wfinternal "github.com/jakubdolezal/nku-26/internal/workflow"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	enumspb "go.temporal.io/api/enums/v1"
+	workflowservice "go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 )
 
@@ -70,6 +72,8 @@ func (h *Handler) GetReadyz(w http.ResponseWriter, _ *http.Request) {
 		checks["db"] = err.Error()
 	}
 	if _, err := h.temporal.CheckHealth(ctx, nil); err != nil {
+		checks["temporal"] = err.Error()
+	} else if _, err := h.temporal.WorkflowService().DescribeNamespace(ctx, &workflowservice.DescribeNamespaceRequest{Namespace: h.cfg.TemporalNamespace}); err != nil {
 		checks["temporal"] = err.Error()
 	}
 
@@ -485,6 +489,156 @@ func (h *Handler) GetV1MembersSeats(w http.ResponseWriter, r *http.Request, para
 		TermNumber: int(termNumber),
 		Members:    items,
 	})
+}
+
+func (h *Handler) GetV1OpenDataPoslanci(w http.ResponseWriter, r *http.Request, params gen.GetV1OpenDataPoslanciParams) {
+	termNumber := defaultTerm
+	if params.TermNumber != nil && *params.TermNumber > 0 {
+		termNumber = int32(*params.TermNumber)
+	}
+
+	rows, err := h.queries.ListOpenDataMembersByTerm(r.Context(), termNumber)
+	if err != nil {
+		http.Error(w, "failed to load members", http.StatusInternalServerError)
+		return
+	}
+
+	membershipRows, err := h.queries.ListCurrentMemberOrganizationMembershipsByTerm(r.Context(), &termNumber)
+	if err != nil {
+		http.Error(w, "failed to load organization memberships", http.StatusInternalServerError)
+		return
+	}
+
+	functionRows, err := h.queries.ListCurrentMemberOrganizationFunctionsByTerm(r.Context(), &termNumber)
+	if err != nil {
+		http.Error(w, "failed to load organization functions", http.StatusInternalServerError)
+		return
+	}
+
+	type memberCollections struct {
+		roles       map[string]struct{}
+		committees  map[string]struct{}
+		commissions map[string]struct{}
+		delegations map[string]struct{}
+	}
+
+	collectionsByMember := make(map[int64]*memberCollections, len(rows))
+	ensureCollections := func(memberID int64) *memberCollections {
+		if existing, ok := collectionsByMember[memberID]; ok {
+			return existing
+		}
+		created := &memberCollections{
+			roles:       map[string]struct{}{"poslanec": {}},
+			committees:  map[string]struct{}{},
+			commissions: map[string]struct{}{},
+			delegations: map[string]struct{}{},
+		}
+		collectionsByMember[memberID] = created
+		return created
+	}
+
+	for _, row := range membershipRows {
+		bucket := ensureCollections(row.MemberID)
+		switch classifyOrganizationType(row.OrgType) {
+		case "committee":
+			bucket.committees[row.OrgName] = struct{}{}
+		case "commission":
+			bucket.commissions[row.OrgName] = struct{}{}
+		case "delegation":
+			bucket.delegations[row.OrgName] = struct{}{}
+		}
+	}
+
+	for _, row := range functionRows {
+		bucket := ensureCollections(row.MemberID)
+		if role := normalizeRoleLabel(row.OrgType, row.FunctionName, row.GeneralFunctionKey); role != "" {
+			bucket.roles[role] = struct{}{}
+		}
+	}
+
+	type deputyCandidate struct {
+		partyName string
+		deputy    gen.OpenDataDeputy
+		score     int
+	}
+	bestByPartyAndName := make(map[string]deputyCandidate)
+	for _, row := range rows {
+		bucket := ensureCollections(row.ID)
+		partyName := canonicalPartyName(strings.TrimSpace(row.PublicPartyName))
+		if partyName == "" {
+			partyName = canonicalPartyName(nonEmptyString(row.CandidateParty, "Nezařazení"))
+		}
+
+		firstName, surname := splitDisplayName(row.FullName)
+		deputy := gen.OpenDataDeputy{
+			Jmeno:     firstName,
+			Prijmeni:  surname,
+			MistoVPsp: seatNumberString(row.SeatNumber),
+			FotoUrl:   pspPhotoURL(termNumber, row.PspPersonID),
+			Kraj:      row.ElectoralRegion,
+			Role:      sortedKeys(bucket.roles),
+			Vybory:    sortedKeys(bucket.committees),
+			Komise:    sortedKeys(bucket.commissions),
+			Delegace:  sortedKeys(bucket.delegations),
+		}
+		key := partyName + "|" + strings.ToLower(strings.TrimSpace(firstName+" "+surname))
+		score := 0
+		if row.PspPersonID > 0 {
+			score += 10
+		}
+		if deputy.MistoVPsp != "" {
+			score += 5
+		}
+		if deputy.Kraj != nil && strings.TrimSpace(*deputy.Kraj) != "" {
+			score += 2
+		}
+		if len(deputy.Vybory)+len(deputy.Komise)+len(deputy.Delegace) > 0 {
+			score += 3
+		}
+		if row.PspPersonID <= 0 && score == 0 {
+			continue
+		}
+		current, exists := bestByPartyAndName[key]
+		if !exists || score > current.score {
+			bestByPartyAndName[key] = deputyCandidate{partyName: partyName, deputy: deputy, score: score}
+		}
+	}
+
+	parties := make(map[string][]gen.OpenDataDeputy)
+	partyLabels := make(map[string]string)
+	for _, candidate := range bestByPartyAndName {
+		parties[candidate.partyName] = append(parties[candidate.partyName], candidate.deputy)
+		partyLabels[candidate.partyName] = partyAbbreviation(candidate.partyName)
+	}
+
+	partyNames := make([]string, 0, len(parties))
+	for name := range parties {
+		partyNames = append(partyNames, name)
+	}
+	sort.Strings(partyNames)
+
+	responseParties := make([]gen.OpenDataParty, 0, len(partyNames))
+	for _, name := range partyNames {
+		members := parties[name]
+		sort.SliceStable(members, func(i, j int) bool {
+			seatI := parseSeatNumber(members[i].MistoVPsp)
+			seatJ := parseSeatNumber(members[j].MistoVPsp)
+			if seatI != seatJ {
+				return seatI < seatJ
+			}
+			if members[i].Prijmeni != members[j].Prijmeni {
+				return members[i].Prijmeni < members[j].Prijmeni
+			}
+			return members[i].Jmeno < members[j].Jmeno
+		})
+		responseParties = append(responseParties, gen.OpenDataParty{
+			Nazev:    name,
+			Zkratka:  partyLabels[name],
+			Poslanci: members,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, gen.OpenDataPoslanciResponse{Strany: responseParties})
 }
 
 func (h *Handler) GetV1MembersMemberId(w http.ResponseWriter, r *http.Request, memberId int64) {
@@ -1076,6 +1230,179 @@ func int32PtrToIntPtr(v *int32) *int {
 	}
 	i := int(*v)
 	return &i
+}
+
+func splitDisplayName(fullName string) (string, string) {
+	parts := strings.Fields(cleanPersonName(fullName))
+	if len(parts) == 0 {
+		return "", ""
+	}
+	if len(parts) == 1 {
+		return parts[0], parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], " "), parts[len(parts)-1]
+}
+
+func seatNumberString(seatNumber *int32) string {
+	if seatNumber == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d", *seatNumber)
+}
+
+func pspPhotoURL(termNumber int32, pspPersonID int32) string {
+	termPath := "2025ps"
+	switch termNumber {
+	case 9:
+		termPath = "2021ps"
+	case 10:
+		termPath = "2025ps"
+	}
+	return fmt.Sprintf("https://www.psp.cz/eknih/cdrom/%s/eknih/%s/poslanci/i%d.jpg", termPath, termPath, pspPersonID)
+}
+
+func cleanPersonName(fullName string) string {
+	parts := strings.Fields(strings.TrimSpace(fullName))
+	for len(parts) > 0 && looksLikeTitleToken(parts[0]) {
+		parts = parts[1:]
+	}
+	for len(parts) > 0 && looksLikeTitleToken(parts[len(parts)-1]) {
+		parts = parts[:len(parts)-1]
+	}
+	for i, part := range parts {
+		parts[i] = strings.Trim(part, ",")
+	}
+	return strings.Join(parts, " ")
+}
+
+func looksLikeTitleToken(token string) bool {
+	normalized := strings.Trim(token, ",. ")
+	if normalized == "" {
+		return false
+	}
+	known := map[string]struct{}{
+		"Bc": {}, "BcA": {}, "Mgr": {}, "MgA": {}, "Ing": {}, "Ingarch": {}, "JUDr": {},
+		"MUDr": {}, "MDDr": {}, "MVDr": {}, "PhDr": {}, "RNDr": {}, "PaedDr": {}, "PharmDr": {},
+		"doc": {}, "Doc": {}, "prof": {}, "Prof": {}, "CSc": {}, "DrSc": {}, "PhD": {}, "MBA": {},
+		"MPA": {}, "DBA": {}, "LLM": {}, "DiS": {}, "et": {},
+	}
+	collapsed := strings.ReplaceAll(strings.ReplaceAll(normalized, " ", ""), "-", "")
+	if _, ok := known[collapsed]; ok {
+		return true
+	}
+	if strings.Contains(token, ".") {
+		return true
+	}
+	return len([]rune(normalized)) <= 5 && normalized == strings.ToUpper(normalized)
+}
+
+func sortedKeys(values map[string]struct{}) []string {
+	items := make([]string, 0, len(values))
+	for item := range values {
+		if strings.TrimSpace(item) == "" {
+			continue
+		}
+		items = append(items, item)
+	}
+	sort.Strings(items)
+	return items
+}
+
+func classifyOrganizationType(raw string) string {
+	normalized := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.Contains(normalized, "committee") || strings.Contains(normalized, "výbor"):
+		return "committee"
+	case strings.Contains(normalized, "commission") || strings.Contains(normalized, "komis"):
+		return "commission"
+	case strings.Contains(normalized, "delegation") || strings.Contains(normalized, "deleg"):
+		return "delegation"
+	default:
+		return normalized
+	}
+}
+
+func normalizeRoleLabel(orgType, functionName, generalFunctionKey string) string {
+	name := strings.ToLower(strings.TrimSpace(functionName))
+	if name == "" {
+		switch strings.TrimSpace(generalFunctionKey) {
+		case "chair":
+			name = "předseda"
+		case "vice-chair":
+			name = "místopředseda"
+		}
+	}
+	if name == "" || classifyOrganizationType(orgType) == "committee" || classifyOrganizationType(orgType) == "commission" || classifyOrganizationType(orgType) == "delegation" {
+		return ""
+	}
+	return name
+}
+
+func nonEmptyString(value *string, fallback string) string {
+	if value == nil || strings.TrimSpace(*value) == "" {
+		return fallback
+	}
+	return strings.TrimSpace(*value)
+}
+
+func partyAbbreviation(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	mapping := map[string]string{
+		"ANO 2011":       "ANO 2011",
+		"ANO2011":        "ANO 2011",
+		"Motoristé sobě": "MS",
+		"TOP 09":         "TOP 09",
+		"TOP09":          "TOP 09",
+		"KDU-ČSL":        "KDU-ČSL",
+		"Piráti":         "Piráti",
+		"STAN":           "STAN",
+		"ODS":            "ODS",
+		"SPD":            "SPD",
+	}
+	if mapped, ok := mapping[trimmed]; ok {
+		return mapped
+	}
+	return trimmed
+}
+
+func canonicalPartyName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "Nezařazení"
+	}
+	mapping := map[string]string{
+		"ANO":                        "ANO 2011",
+		"ANO 2011":                   "ANO 2011",
+		"ANO2011":                    "ANO 2011",
+		"STAN":                       "STAN",
+		"Starostové a nezávislí":     "STAN",
+		"Piráti":                     "Česká pirátská strana",
+		"Česká pirátská strana":      "Česká pirátská strana",
+		"MS":                         "Motoristé sobě",
+		"Motoristé sobě":             "Motoristé sobě",
+		"TOP09":                      "TOP 09",
+		"TOP 09":                     "TOP 09",
+		"SPD":                        "SPD",
+		"Svoboda a přímá demokracie": "SPD",
+	}
+	if mapped, ok := mapping[trimmed]; ok {
+		return mapped
+	}
+	return trimmed
+}
+
+func parseSeatNumber(value string) int {
+	if strings.TrimSpace(value) == "" {
+		return 1 << 30
+	}
+	parsed, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return 1 << 30
+	}
+	return parsed
 }
 
 func defaultPagination(limitP, offsetP *int, defaultLimit int) (int, int) {

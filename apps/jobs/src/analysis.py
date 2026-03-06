@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 
 PARSER_VERSION = "psp-ingest-v1"
@@ -165,8 +165,80 @@ def extract_member_ids_from_roster(soup: BeautifulSoup) -> list[int]:
     return sorted(member_ids)
 
 
-def extract_members_from_directory_table(soup: BeautifulSoup, directory_url: str) -> dict[int, dict]:
+def extract_members_from_directory_table(
+    soup: BeautifulSoup, directory_url: str, term_number: int
+) -> tuple[dict[int, dict], list[dict], list[dict], list[dict]]:
     members: dict[int, dict] = {}
+    organizations_by_id: dict[int, dict] = {}
+    memberships: list[dict] = []
+    organization_types: dict[str, dict] = {
+        "committee": {
+            "psp_type_id": -1,
+            "parent_psp_type_id": None,
+            "name_cs": "Výbor",
+            "name_en": "Committee",
+            "general_type_key": "committee",
+            "priority": 10,
+            "source_url": directory_url,
+        },
+        "commission": {
+            "psp_type_id": -2,
+            "parent_psp_type_id": None,
+            "name_cs": "Komise",
+            "name_en": "Commission",
+            "general_type_key": "commission",
+            "priority": 20,
+            "source_url": directory_url,
+        },
+        "delegation": {
+            "psp_type_id": -3,
+            "parent_psp_type_id": None,
+            "name_cs": "Delegace",
+            "name_en": "Delegation",
+            "general_type_key": "delegation",
+            "priority": 30,
+            "source_url": directory_url,
+        },
+    }
+
+    def collect_orgs(cell: Tag, org_kind: str, member_id: int) -> None:
+        type_meta = organization_types[org_kind]
+        for org_link in cell.find_all("a"):
+            href = org_link.get("href", "")
+            org_id_match = re.search(r"id=(\d+)", href)
+            if not org_id_match:
+                continue
+            org_id = int(org_id_match.group(1))
+            title = normalize_ws(org_link.get("title") or org_link.get_text(" "))
+            abbr = normalize_ws(org_link.get_text(" ")) or None
+            if not title:
+                continue
+            organizations_by_id[org_id] = {
+                "psp_org_id": org_id,
+                "parent_psp_org_id": None,
+                "psp_type_id": type_meta["psp_type_id"],
+                "term_number": term_number,
+                "abbreviation": abbr,
+                "name_cs": title,
+                "name_en": None,
+                "start_date": None,
+                "end_date": None,
+                "priority": type_meta["priority"],
+                "is_base_membership_only": False,
+                "source_url": urljoin(directory_url, href),
+            }
+            memberships.append(
+                {
+                    "member_psp_person_id": member_id,
+                    "psp_org_id": org_id,
+                    "valid_from": None,
+                    "valid_to": None,
+                    "mandate_from": None,
+                    "mandate_to": None,
+                    "source_url": directory_url,
+                }
+            )
+
     for link in soup.select('a[href*="detail.sqw?id="]'):
         member_id = parse_psp_person_id(link.get("href", ""))
         row = link.find_parent("tr")
@@ -186,7 +258,14 @@ def extract_members_from_directory_table(soup: BeautifulSoup, directory_url: str
             "profile_url": urljoin(directory_url, link.get("href", "")),
         }
 
-    return members
+        if len(data_cells) >= 3:
+            collect_orgs(data_cells[2], "committee", member_id)
+        if len(data_cells) >= 4:
+            collect_orgs(data_cells[3], "commission", member_id)
+        if len(data_cells) >= 5:
+            collect_orgs(data_cells[4], "delegation", member_id)
+
+    return members, list(organization_types.values()), list(organizations_by_id.values()), memberships
 
 
 def merge_member_directory_data(member: dict, directory_entry: dict) -> dict:
@@ -310,7 +389,9 @@ def scrape_member_roster(term_number: int, source_root_url: str) -> dict:
     directory_url = f"{root}/sqw/snem.sqw?P1=0&P2=0"
     directory_html = scraper.fetch_html(directory_url)
     directory_soup = BeautifulSoup(directory_html, "html.parser")
-    directory_members = extract_members_from_directory_table(directory_soup, directory_url)
+    directory_members, organization_types, organizations, organization_memberships = extract_members_from_directory_table(
+        directory_soup, directory_url, term_number
+    )
 
     for member_id, directory_entry in directory_members.items():
         profile_url = directory_entry.get("profile_url") or f"{root}/sqw/detail.sqw?id={member_id}&o={term_number}&l=cz"
@@ -372,6 +453,11 @@ def scrape_member_roster(term_number: int, source_root_url: str) -> dict:
         "members": list(members.values()),
         "member_affiliations": member_affiliations,
         "member_seats": member_seats,
+        "organization_types": organization_types,
+        "organizations": organizations,
+        "organization_functions": [],
+        "member_organization_memberships": organization_memberships,
+        "member_organization_functions": [],
         "utterances": [],
         "agenda_chunks": [],
         "votes": [],
@@ -753,6 +839,11 @@ def scrape_session(term_number: int, session_number: int, source_root_url: str) 
         "members": list(members.values()),
         "member_affiliations": member_affiliations,
         "member_seats": member_seats,
+        "organization_types": [],
+        "organizations": [],
+        "organization_functions": [],
+        "member_organization_memberships": [],
+        "member_organization_functions": [],
         "utterances": utterances,
         "agenda_chunks": agenda_chunks,
         "votes": votes,

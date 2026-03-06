@@ -15,21 +15,26 @@ import (
 )
 
 type Dataset struct {
-	ParserVersion      string               `json:"parser_version"`
-	Term               DatasetTerm          `json:"term"`
-	Session            DatasetSession       `json:"session"`
-	SessionDays        []DatasetSessionDay  `json:"session_days"`
-	AgendaItems        []DatasetAgendaItem  `json:"agenda_items"`
-	DayAgendaRefs      []DatasetAgendaRef   `json:"day_agenda_refs"`
-	Members            []DatasetMember      `json:"members"`
-	MemberAffiliations []DatasetAffiliation `json:"member_affiliations"`
-	MemberSeats        []DatasetMemberSeat  `json:"member_seats"`
-	Utterances         []DatasetUtterance   `json:"utterances"`
-	AgendaChunks       []DatasetChunk       `json:"agenda_chunks"`
-	Votes              []DatasetVote        `json:"votes"`
-	VoteTotals         []DatasetVoteTotals  `json:"vote_totals"`
-	VoteBallots        []DatasetBallot      `json:"vote_ballots"`
-	Pages              []DatasetPage        `json:"pages"`
+	ParserVersion                 string                             `json:"parser_version"`
+	Term                          DatasetTerm                        `json:"term"`
+	Session                       DatasetSession                     `json:"session"`
+	SessionDays                   []DatasetSessionDay                `json:"session_days"`
+	AgendaItems                   []DatasetAgendaItem                `json:"agenda_items"`
+	DayAgendaRefs                 []DatasetAgendaRef                 `json:"day_agenda_refs"`
+	Members                       []DatasetMember                    `json:"members"`
+	MemberAffiliations            []DatasetAffiliation               `json:"member_affiliations"`
+	MemberSeats                   []DatasetMemberSeat                `json:"member_seats"`
+	OrganizationTypes             []DatasetOrganizationType          `json:"organization_types"`
+	Organizations                 []DatasetOrganization              `json:"organizations"`
+	OrganizationFunctions         []DatasetOrganizationFunction      `json:"organization_functions"`
+	MemberOrganizationMemberships []DatasetOrganizationMembership    `json:"member_organization_memberships"`
+	MemberOrganizationFunctions   []DatasetOrganizationFunctionEntry `json:"member_organization_functions"`
+	Utterances                    []DatasetUtterance                 `json:"utterances"`
+	AgendaChunks                  []DatasetChunk                     `json:"agenda_chunks"`
+	Votes                         []DatasetVote                      `json:"votes"`
+	VoteTotals                    []DatasetVoteTotals                `json:"vote_totals"`
+	VoteBallots                   []DatasetBallot                    `json:"vote_ballots"`
+	Pages                         []DatasetPage                      `json:"pages"`
 }
 
 type DatasetTerm struct {
@@ -91,6 +96,63 @@ type DatasetMemberSeat struct {
 	SeatNumber        int32   `json:"seat_number"`
 	ValidFrom         *string `json:"valid_from"`
 	ValidTo           *string `json:"valid_to"`
+	SourceURL         string  `json:"source_url"`
+}
+
+type DatasetOrganizationType struct {
+	PspTypeID       int32   `json:"psp_type_id"`
+	ParentPspTypeID *int32  `json:"parent_psp_type_id"`
+	NameCS          string  `json:"name_cs"`
+	NameEN          *string `json:"name_en"`
+	GeneralTypeKey  *string `json:"general_type_key"`
+	Priority        *int32  `json:"priority"`
+	SourceURL       string  `json:"source_url"`
+}
+
+type DatasetOrganization struct {
+	PspOrgID             int32   `json:"psp_org_id"`
+	ParentPspOrgID       *int32  `json:"parent_psp_org_id"`
+	PspTypeID            *int32  `json:"psp_type_id"`
+	TermNumber           *int32  `json:"term_number"`
+	Abbreviation         *string `json:"abbreviation"`
+	NameCS               string  `json:"name_cs"`
+	NameEN               *string `json:"name_en"`
+	StartDate            *string `json:"start_date"`
+	EndDate              *string `json:"end_date"`
+	Priority             *int32  `json:"priority"`
+	IsBaseMembershipOnly bool    `json:"is_base_membership_only"`
+	SourceURL            string  `json:"source_url"`
+}
+
+type DatasetOrganizationFunction struct {
+	PspFunctionID      int32   `json:"psp_function_id"`
+	PspOrgID           int32   `json:"psp_org_id"`
+	PspFunctionTypeID  *int32  `json:"psp_function_type_id"`
+	FunctionTypeNameCS *string `json:"function_type_name_cs"`
+	FunctionTypeNameEN *string `json:"function_type_name_en"`
+	FunctionNameCS     *string `json:"function_name_cs"`
+	GeneralFunctionKey *string `json:"general_function_key"`
+	Priority           *int32  `json:"priority"`
+	SourceURL          string  `json:"source_url"`
+}
+
+type DatasetOrganizationMembership struct {
+	MemberPspPersonID int32   `json:"member_psp_person_id"`
+	PspOrgID          int32   `json:"psp_org_id"`
+	ValidFrom         *string `json:"valid_from"`
+	ValidTo           *string `json:"valid_to"`
+	MandateFrom       *string `json:"mandate_from"`
+	MandateTo         *string `json:"mandate_to"`
+	SourceURL         string  `json:"source_url"`
+}
+
+type DatasetOrganizationFunctionEntry struct {
+	MemberPspPersonID int32   `json:"member_psp_person_id"`
+	PspFunctionID     int32   `json:"psp_function_id"`
+	ValidFrom         *string `json:"valid_from"`
+	ValidTo           *string `json:"valid_to"`
+	MandateFrom       *string `json:"mandate_from"`
+	MandateTo         *string `json:"mandate_to"`
 	SourceURL         string  `json:"source_url"`
 }
 
@@ -318,6 +380,10 @@ func (s *Service) PersistRun(ctx context.Context, runID string, dataset Dataset)
 		}); err != nil {
 			return 0, err
 		}
+	}
+
+	if err := s.persistOrganizationReferenceData(ctx, runID, memberByPsp, dataset.OrganizationTypes, dataset.Organizations, dataset.OrganizationFunctions, dataset.MemberOrganizationMemberships, dataset.MemberOrganizationFunctions); err != nil {
+		return 0, err
 	}
 
 	if err := s.persistMemberContext(ctx, runID, dataset.Term.TermNumber, memberByPsp, dataset.Members, dataset.MemberSeats); err != nil {
@@ -856,7 +922,19 @@ func (s *Service) PersistVotesWithStubs(
 }
 
 // PersistMembersAndAffiliations upserts full member profiles, overwriting stubs.
-func (s *Service) PersistMembersAndAffiliations(ctx context.Context, runID string, termNumber int32, members []DatasetMember, affiliations []DatasetAffiliation, seats []DatasetMemberSeat) error {
+func (s *Service) PersistMembersAndAffiliations(
+	ctx context.Context,
+	runID string,
+	termNumber int32,
+	members []DatasetMember,
+	affiliations []DatasetAffiliation,
+	seats []DatasetMemberSeat,
+	organizationTypes []DatasetOrganizationType,
+	organizations []DatasetOrganization,
+	organizationFunctions []DatasetOrganizationFunction,
+	memberships []DatasetOrganizationMembership,
+	functionAssignments []DatasetOrganizationFunctionEntry,
+) error {
 	memberByPsp := map[int32]int64{}
 	for _, m := range members {
 		memberID, err := s.queries.UpsertMember(ctx, dbsqlc.UpsertMemberParams{
@@ -893,9 +971,144 @@ func (s *Service) PersistMembersAndAffiliations(ctx context.Context, runID strin
 			return err
 		}
 	}
+	if err := s.persistOrganizationReferenceData(ctx, runID, memberByPsp, organizationTypes, organizations, organizationFunctions, memberships, functionAssignments); err != nil {
+		return err
+	}
 	if err := s.persistMemberContext(ctx, runID, termNumber, memberByPsp, members, seats); err != nil {
 		return err
 	}
+	return nil
+}
+
+func (s *Service) persistOrganizationReferenceData(
+	ctx context.Context,
+	runID string,
+	memberByPsp map[int32]int64,
+	organizationTypes []DatasetOrganizationType,
+	organizations []DatasetOrganization,
+	organizationFunctions []DatasetOrganizationFunction,
+	memberships []DatasetOrganizationMembership,
+	functionAssignments []DatasetOrganizationFunctionEntry,
+) error {
+	orgTypeByPSP := make(map[int32]int64, len(organizationTypes))
+	for _, item := range organizationTypes {
+		id, err := s.queries.UpsertOrganizationType(ctx, dbsqlc.UpsertOrganizationTypeParams{
+			PspTypeID:       item.PspTypeID,
+			ParentPspTypeID: item.ParentPspTypeID,
+			NameCs:          item.NameCS,
+			NameEn:          item.NameEN,
+			GeneralTypeKey:  item.GeneralTypeKey,
+			Priority:        item.Priority,
+			SourceUrl:       nonEmptyOrFallback(item.SourceURL, "psp-open-data://organization-types"),
+			LastSeenRunID:   runID,
+		})
+		if err != nil {
+			return err
+		}
+		orgTypeByPSP[item.PspTypeID] = id
+	}
+
+	orgByPSP := make(map[int32]int64, len(organizations))
+	for _, item := range organizations {
+		var organizationTypeID *int64
+		if item.PspTypeID != nil {
+			if id, ok := orgTypeByPSP[*item.PspTypeID]; ok {
+				organizationTypeID = &id
+			}
+		}
+		id, err := s.queries.UpsertOrganization(ctx, dbsqlc.UpsertOrganizationParams{
+			PspOrgID:             item.PspOrgID,
+			ParentPspOrgID:       item.ParentPspOrgID,
+			OrganizationTypeID:   organizationTypeID,
+			TermNumber:           item.TermNumber,
+			Abbreviation:         item.Abbreviation,
+			NameCs:               item.NameCS,
+			NameEn:               item.NameEN,
+			StartDate:            toDate(item.StartDate),
+			EndDate:              toDate(item.EndDate),
+			Priority:             item.Priority,
+			IsBaseMembershipOnly: item.IsBaseMembershipOnly,
+			SourceUrl:            nonEmptyOrFallback(item.SourceURL, "psp-open-data://organizations"),
+			LastSeenRunID:        runID,
+		})
+		if err != nil {
+			return err
+		}
+		orgByPSP[item.PspOrgID] = id
+	}
+
+	functionByPSP := make(map[int32]int64, len(organizationFunctions))
+	for _, item := range organizationFunctions {
+		organizationID, ok := orgByPSP[item.PspOrgID]
+		if !ok {
+			continue
+		}
+		id, err := s.queries.UpsertOrganizationFunction(ctx, dbsqlc.UpsertOrganizationFunctionParams{
+			PspFunctionID:      item.PspFunctionID,
+			OrganizationID:     organizationID,
+			PspFunctionTypeID:  item.PspFunctionTypeID,
+			FunctionTypeNameCs: item.FunctionTypeNameCS,
+			FunctionTypeNameEn: item.FunctionTypeNameEN,
+			FunctionNameCs:     item.FunctionNameCS,
+			GeneralFunctionKey: item.GeneralFunctionKey,
+			Priority:           item.Priority,
+			SourceUrl:          nonEmptyOrFallback(item.SourceURL, "psp-open-data://organization-functions"),
+			LastSeenRunID:      runID,
+		})
+		if err != nil {
+			return err
+		}
+		functionByPSP[item.PspFunctionID] = id
+	}
+
+	for _, item := range memberships {
+		memberID, ok := memberByPsp[item.MemberPspPersonID]
+		if !ok {
+			continue
+		}
+		organizationID, ok := orgByPSP[item.PspOrgID]
+		if !ok {
+			continue
+		}
+		if _, err := s.queries.UpsertMemberOrganizationMembership(ctx, dbsqlc.UpsertMemberOrganizationMembershipParams{
+			DedupeKey:      buildOrganizationMembershipKey(item.MemberPspPersonID, item.PspOrgID, item.ValidFrom, item.ValidTo, item.MandateFrom, item.MandateTo, item.SourceURL),
+			MemberID:       memberID,
+			OrganizationID: organizationID,
+			ValidFrom:      toDate(item.ValidFrom),
+			ValidTo:        toDate(item.ValidTo),
+			MandateFrom:    toDate(item.MandateFrom),
+			MandateTo:      toDate(item.MandateTo),
+			SourceUrl:      nonEmptyOrFallback(item.SourceURL, "psp-open-data://member-organization-memberships"),
+			LastSeenRunID:  runID,
+		}); err != nil {
+			return err
+		}
+	}
+
+	for _, item := range functionAssignments {
+		memberID, ok := memberByPsp[item.MemberPspPersonID]
+		if !ok {
+			continue
+		}
+		functionID, ok := functionByPSP[item.PspFunctionID]
+		if !ok {
+			continue
+		}
+		if _, err := s.queries.UpsertMemberOrganizationFunction(ctx, dbsqlc.UpsertMemberOrganizationFunctionParams{
+			DedupeKey:              buildOrganizationFunctionKey(item.MemberPspPersonID, item.PspFunctionID, item.ValidFrom, item.ValidTo, item.MandateFrom, item.MandateTo, item.SourceURL),
+			MemberID:               memberID,
+			OrganizationFunctionID: functionID,
+			ValidFrom:              toDate(item.ValidFrom),
+			ValidTo:                toDate(item.ValidTo),
+			MandateFrom:            toDate(item.MandateFrom),
+			MandateTo:              toDate(item.MandateTo),
+			SourceUrl:              nonEmptyOrFallback(item.SourceURL, "psp-open-data://member-organization-functions"),
+			LastSeenRunID:          runID,
+		}); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -1085,6 +1298,41 @@ func nonEmptyOrFallback(v, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+func buildOrganizationMembershipKey(memberPspPersonID, pspOrgID int32, validFrom, validTo, mandateFrom, mandateTo *string, sourceURL string) string {
+	parts := []string{
+		"membership",
+		fmt.Sprintf("member:%d", memberPspPersonID),
+		fmt.Sprintf("org:%d", pspOrgID),
+		nonEmptyOrFallback(derefString(validFrom), "-"),
+		nonEmptyOrFallback(derefString(validTo), "-"),
+		nonEmptyOrFallback(derefString(mandateFrom), "-"),
+		nonEmptyOrFallback(derefString(mandateTo), "-"),
+		nonEmptyOrFallback(strings.TrimSpace(sourceURL), "-"),
+	}
+	return strings.Join(parts, "|")
+}
+
+func buildOrganizationFunctionKey(memberPspPersonID, pspFunctionID int32, validFrom, validTo, mandateFrom, mandateTo *string, sourceURL string) string {
+	parts := []string{
+		"function",
+		fmt.Sprintf("member:%d", memberPspPersonID),
+		fmt.Sprintf("function:%d", pspFunctionID),
+		nonEmptyOrFallback(derefString(validFrom), "-"),
+		nonEmptyOrFallback(derefString(validTo), "-"),
+		nonEmptyOrFallback(derefString(mandateFrom), "-"),
+		nonEmptyOrFallback(derefString(mandateTo), "-"),
+		nonEmptyOrFallback(strings.TrimSpace(sourceURL), "-"),
+	}
+	return strings.Join(parts, "|")
+}
+
+func derefString(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
 }
 
 func findDayIDBySource(dayByURL map[string]int64, sourceURL string) int64 {

@@ -124,6 +124,95 @@ DO UPDATE SET
   last_seen_run_id = EXCLUDED.last_seen_run_id
 RETURNING id;
 
+-- name: UpsertOrganizationType :one
+INSERT INTO organization_types (
+  psp_type_id, parent_psp_type_id, name_cs, name_en, general_type_key, priority, source_url, last_seen_run_id
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (psp_type_id)
+DO UPDATE SET
+  parent_psp_type_id = EXCLUDED.parent_psp_type_id,
+  name_cs = EXCLUDED.name_cs,
+  name_en = EXCLUDED.name_en,
+  general_type_key = EXCLUDED.general_type_key,
+  priority = EXCLUDED.priority,
+  source_url = EXCLUDED.source_url,
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id;
+
+-- name: UpsertOrganization :one
+INSERT INTO organizations (
+  psp_org_id, parent_psp_org_id, organization_type_id, term_number, abbreviation, name_cs, name_en, start_date, end_date, priority, is_base_membership_only, source_url, last_seen_run_id
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+ON CONFLICT (psp_org_id)
+DO UPDATE SET
+  parent_psp_org_id = EXCLUDED.parent_psp_org_id,
+  organization_type_id = EXCLUDED.organization_type_id,
+  term_number = EXCLUDED.term_number,
+  abbreviation = EXCLUDED.abbreviation,
+  name_cs = EXCLUDED.name_cs,
+  name_en = EXCLUDED.name_en,
+  start_date = EXCLUDED.start_date,
+  end_date = EXCLUDED.end_date,
+  priority = EXCLUDED.priority,
+  is_base_membership_only = EXCLUDED.is_base_membership_only,
+  source_url = EXCLUDED.source_url,
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id;
+
+-- name: UpsertOrganizationFunction :one
+INSERT INTO organization_functions (
+  psp_function_id, organization_id, psp_function_type_id, function_type_name_cs, function_type_name_en, function_name_cs, general_function_key, priority, source_url, last_seen_run_id
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (psp_function_id)
+DO UPDATE SET
+  organization_id = EXCLUDED.organization_id,
+  psp_function_type_id = EXCLUDED.psp_function_type_id,
+  function_type_name_cs = EXCLUDED.function_type_name_cs,
+  function_type_name_en = EXCLUDED.function_type_name_en,
+  function_name_cs = EXCLUDED.function_name_cs,
+  general_function_key = EXCLUDED.general_function_key,
+  priority = EXCLUDED.priority,
+  source_url = EXCLUDED.source_url,
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id;
+
+-- name: UpsertMemberOrganizationMembership :one
+INSERT INTO member_organization_memberships (
+  dedupe_key, member_id, organization_id, valid_from, valid_to, mandate_from, mandate_to, source_url, last_seen_run_id
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (dedupe_key)
+DO UPDATE SET
+  member_id = EXCLUDED.member_id,
+  organization_id = EXCLUDED.organization_id,
+  valid_from = EXCLUDED.valid_from,
+  valid_to = EXCLUDED.valid_to,
+  mandate_from = EXCLUDED.mandate_from,
+  mandate_to = EXCLUDED.mandate_to,
+  source_url = EXCLUDED.source_url,
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id;
+
+-- name: UpsertMemberOrganizationFunction :one
+INSERT INTO member_organization_functions (
+  dedupe_key, member_id, organization_function_id, valid_from, valid_to, mandate_from, mandate_to, source_url, last_seen_run_id
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (dedupe_key)
+DO UPDATE SET
+  member_id = EXCLUDED.member_id,
+  organization_function_id = EXCLUDED.organization_function_id,
+  valid_from = EXCLUDED.valid_from,
+  valid_to = EXCLUDED.valid_to,
+  mandate_from = EXCLUDED.mandate_from,
+  mandate_to = EXCLUDED.mandate_to,
+  source_url = EXCLUDED.source_url,
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id;
+
 -- name: UpsertUtterance :one
 INSERT INTO utterances (
   session_day_id, agenda_item_id, member_id, speaker_label_raw, speaker_role_raw, utterance_seq, text_raw, text_clean, source_speech_url, source_anchor, started_at, ended_at, audio_url, video_ref, hlidac_id, political_party, word_count, duration_seconds, last_seen_run_id
