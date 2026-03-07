@@ -52,11 +52,17 @@ async function startIngest(
   sessionNumber: number,
   termNumber: number,
   obdobi: number,
+  skipVotes: boolean,
 ): Promise<IngestResponse> {
   const res = await fetch(`/v1/ingest/sessions/${sessionNumber}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ term_number: termNumber, mode: "full", obdobi }),
+    body: JSON.stringify({
+      term_number: termNumber,
+      mode: "full",
+      obdobi,
+      skip_votes: skipVotes,
+    }),
   });
   if (!res.ok) {
     const text = await res.text();
@@ -81,6 +87,7 @@ export function AdminIngestPage() {
   const [sessionNumber, setSessionNumber] = useState(4);
   const [termNumber, setTermNumber] = useState(10);
   const [obdobi, setObdobi] = useState(2025);
+  const [skipVotes, setSkipVotes] = useState(true);
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(loadActiveRun);
 
   const isRunning = activeRun != null;
@@ -113,7 +120,7 @@ export function AdminIngestPage() {
   }, [activeRun, handleDismiss, statusQuery.error, statusQuery.isError]);
 
   const mutation = useMutation({
-    mutationFn: () => startIngest(sessionNumber, termNumber, obdobi),
+    mutationFn: () => startIngest(sessionNumber, termNumber, obdobi, skipVotes),
     onSuccess: (data) => {
       const run: ActiveRun = {
         ingest_run_id: data.ingest_run_id,
@@ -170,6 +177,19 @@ export function AdminIngestPage() {
             disabled={isRunning && !isDone}
             className="w-32 rounded border border-gray-300 px-3 py-2 text-sm disabled:opacity-50"
           />
+        </label>
+      </div>
+
+      <div className="flex items-center gap-4">
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={skipVotes}
+            onChange={(e) => setSkipVotes(e.target.checked)}
+            disabled={isRunning && !isDone}
+            className="rounded border-gray-300"
+          />
+          Skip votes
         </label>
       </div>
 

@@ -55,11 +55,17 @@ function clearRuns() {
 async function startBatchIngest(
   termNumber: number,
   obdobi: number,
+  skipVotes: boolean,
 ): Promise<BatchIngestResponse> {
   const res = await fetch("/v1/ingest/all", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ term_number: termNumber, mode: "full", obdobi }),
+    body: JSON.stringify({
+      term_number: termNumber,
+      mode: "full",
+      obdobi,
+      skip_votes: skipVotes,
+    }),
   });
   if (!res.ok) {
     const text = await res.text();
@@ -77,12 +83,13 @@ async function fetchRunStatus(runId: string): Promise<IngestRunStatus> {
 export function AdminBatchIngestPage() {
   const [termNumber, setTermNumber] = useState(10);
   const [obdobi, setObdobi] = useState(2025);
+  const [skipVotes, setSkipVotes] = useState(true);
   const [runs, setRuns] = useState<BatchRunItem[]>(loadSavedRuns);
 
   const hasRuns = runs.length > 0;
 
   const mutation = useMutation({
-    mutationFn: () => startBatchIngest(termNumber, obdobi),
+    mutationFn: () => startBatchIngest(termNumber, obdobi, skipVotes),
     onSuccess: (data) => {
       setRuns(data.runs);
       saveRuns(data.runs);
@@ -204,6 +211,16 @@ export function AdminBatchIngestPage() {
             disabled={hasRuns && !allDone}
             className="w-32 rounded border border-gray-300 px-3 py-2 text-sm disabled:opacity-50"
           />
+        </label>
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={skipVotes}
+            onChange={(e) => setSkipVotes(e.target.checked)}
+            disabled={hasRuns && !allDone}
+            className="rounded border-gray-300"
+          />
+          Skip votes
         </label>
         <button
           onClick={() => mutation.mutate()}

@@ -38,7 +38,8 @@ PRAVIDLA:
   napiš jen sekci Procedurální poznámky.
 - Piš výhradně česky.
 - Buď stručný ale přesný — neztrať důležité argumenty, čísla, návrhy.
-- Nepiš politickou příslušnost poslanců, jen jejich jména.
+- NIKDY nepiš politickou příslušnost, stranu ani klub poslanců — piš POUZE jméno \
+  (např. "Vít Rakušan", NIKDY "Vít Rakušan (STAN)").
 - Vládní pozici poslance piš pouze, pokud je relevantní pro pochopení jeho argumentů, jinak ji vynechej.
 - Drž chronologické pořadí bodů a projevů, jak se objevily v chunku.
 - Nepoužívej žádné emotikony.
@@ -67,7 +68,7 @@ Klíčové body návrhu.
 <details>
 <summary>Reakce a diskuse ({N} příspěvků)</summary>
 
-- **{Jméno}**: Postoj shrnutý do 2–3 vět. [U{id}]
+- **{Jméno (BEZ strany/klubu)}**: Postoj shrnutý do 2–3 vět. [U{id}]
 - …další příspěvky…
 
 </details>
@@ -78,7 +79,7 @@ Klíčové body návrhu.
 
 ## Přehled podle osob
 
-### {Jméno}
+### {Jméno (BEZ strany/klubu)}
 - **{Téma}**: pozice shrnutá do 1 věty [U{id}]
 
 ## Závěry a rozhodnutí schůze
@@ -95,10 +96,12 @@ Klíčové body návrhu.
 - Piš výhradně česky.
 - Vrať POUZE markdown text souhrnu, nic jiného.
 - Buď stručný ale přesný — neztrať důležité argumenty, čísla, návrhy.
-- Nepiš politickou příslušnost poslanců, jen jejich jména.
+- NIKDY nepiš politickou příslušnost, stranu ani klub poslanců — piš POUZE jméno \
+  (např. "Vít Rakušan", NIKDY "Vít Rakušan (STAN)"). \
+  Odstraň názvy stran/klubů i když se objeví v briefings.
 - Vládní pozici poslance piš pouze, pokud je relevantní pro pochopení jeho argumentů, jinak ji vynechej.
 - Body a projevy řaď v chronologickém pořadí, jak se objevily v briefings.
-- Nepoužívej žádné emotikony mimo Přijato / Zamítnuto v tabulce výsledků.
+- Nepoužívej žádné emotikony mimo ✅ a ❌ v tabulce Závěry a rozhodnutí schůze.
 """
 
 

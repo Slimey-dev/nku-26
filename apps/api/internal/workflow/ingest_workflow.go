@@ -33,6 +33,7 @@ type IngestSessionWorkflowInput struct {
 	TermNumber    int32  `json:"term_number"`
 	SessionNumber int32  `json:"session_number"`
 	Obdobi        int    `json:"obdobi"`
+	SkipVotes     bool   `json:"skip_votes"`
 }
 
 // --- Activity inputs / outputs ---
@@ -137,18 +138,25 @@ func IngestSessionWorkflow(ctx workflow.Context, input IngestSessionWorkflowInpu
 		"total_pages", discoverOut.TotalPages,
 	)
 
+	voteScrapeOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 15 * time.Minute,
+		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
+	}
+
 	if discoverOut.TotalPages <= 1 {
-		var voteScrapeOut ScrapeSessionVotesOutput
-		if err := workflow.ExecuteActivity(
-			workflow.WithActivityOptions(ctx, discoverOpts),
-			ScrapeSessionVotesActivityName,
-			ScrapeSessionVotesInput{
-				RunID:         input.RunID,
-				TermNumber:    input.TermNumber,
-				SessionNumber: input.SessionNumber,
-			},
-		).Get(ctx, &voteScrapeOut); err != nil {
-			return fmt.Errorf("scrape session votes: %w", err)
+		if !input.SkipVotes {
+			var voteScrapeOut ScrapeSessionVotesOutput
+			if err := workflow.ExecuteActivity(
+				workflow.WithActivityOptions(ctx, voteScrapeOpts),
+				ScrapeSessionVotesActivityName,
+				ScrapeSessionVotesInput{
+					RunID:         input.RunID,
+					TermNumber:    input.TermNumber,
+					SessionNumber: input.SessionNumber,
+				},
+			).Get(ctx, &voteScrapeOut); err != nil {
+				return fmt.Errorf("scrape session votes: %w", err)
+			}
 		}
 
 		// Page 1 was already fetched in DiscoverSession; finalize.
@@ -195,20 +203,22 @@ func IngestSessionWorkflow(ctx workflow.Context, input IngestSessionWorkflowInpu
 		totalFetched += out.RecordsFetched
 	}
 
-	// Stage 3: Finalize
-	var voteScrapeOut ScrapeSessionVotesOutput
-	if err := workflow.ExecuteActivity(
-		workflow.WithActivityOptions(ctx, discoverOpts),
-		ScrapeSessionVotesActivityName,
-		ScrapeSessionVotesInput{
-			RunID:         input.RunID,
-			TermNumber:    input.TermNumber,
-			SessionNumber: input.SessionNumber,
-		},
-	).Get(ctx, &voteScrapeOut); err != nil {
-		return fmt.Errorf("scrape session votes: %w", err)
+	// Stage 3: Scrape votes
+	if !input.SkipVotes {
+		var voteScrapeOut ScrapeSessionVotesOutput
+		if err := workflow.ExecuteActivity(
+			workflow.WithActivityOptions(ctx, voteScrapeOpts),
+			ScrapeSessionVotesActivityName,
+			ScrapeSessionVotesInput{
+				RunID:         input.RunID,
+				TermNumber:    input.TermNumber,
+				SessionNumber: input.SessionNumber,
+			},
+		).Get(ctx, &voteScrapeOut); err != nil {
+			return fmt.Errorf("scrape session votes: %w", err)
+		}
+		logger.Info("session votes scraped", "pages", voteScrapeOut.Pages, "votes", voteScrapeOut.Votes)
 	}
-	logger.Info("session votes scraped", "pages", voteScrapeOut.Pages, "votes", voteScrapeOut.Votes)
 
 	// Stage 4: Finalize
 	if err := workflow.ExecuteActivity(

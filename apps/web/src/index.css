@@ -13,6 +13,19 @@ body {
   min-height: 100vh;
 }
 
+/* ── summary details/summary cards ── */
+details > *:not(summary) {
+  padding-left: 1.5rem;
+  padding-right: 1.5rem;
+}
+details > *:last-child {
+  padding-bottom: 1.25rem;
+}
+details[open] > summary {
+  border-bottom: 1px solid #e5e7eb;
+  margin-bottom: 0.5rem;
+}
+
 /* ── seat page layout ── */
 .seat-page {
   max-width: 780px;

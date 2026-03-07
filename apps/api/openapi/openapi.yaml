@@ -957,7 +957,16 @@ components:
     OpenDataVote:
       type: object
       required:
-        [cislo_hlasovani, cislo_bodu, nazev, pro, proti, zdrzel_se, nehlasovalo, vysledek]
+        [
+          cislo_hlasovani,
+          cislo_bodu,
+          nazev,
+          pro,
+          proti,
+          zdrzel_se,
+          nehlasovalo,
+          vysledek,
+        ]
       properties:
         cislo_hlasovani:
           type: integer
@@ -1076,6 +1085,23 @@ components:
         content_json:
           type: object
           nullable: true
+        sources:
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/SummarySourceItem"
+    SummarySourceItem:
+      type: object
+      required: [source_type, source_id]
+      properties:
+        source_type:
+          type: string
+        source_id:
+          type: integer
+          format: int64
+        source_context:
+          type: object
+          nullable: true
     CreateSummaryRunRequest:
       type: object
       required: [term_number, mode]
@@ -1181,6 +1207,9 @@ components:
         mode:
           type: string
           enum: [full]
+        skip_votes:
+          type: boolean
+          description: Skip vote scraping (faster, transcripts only)
     CreateIngestResponse:
       type: object
       required: [ingest_run_id, status, workflow_id]

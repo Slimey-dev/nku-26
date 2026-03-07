@@ -290,6 +290,27 @@ func (h *Handler) GetV1SessionsSessionNumberSummary(w http.ResponseWriter, r *ht
 	if len(summary.ContentJson) > 0 {
 		_ = json.Unmarshal(summary.ContentJson, &contentJSON)
 	}
+
+	// Fetch summary sources (utterance + web references)
+	sourceRows, err := h.queries.GetSummarySourcesBySummaryID(r.Context(), summary.ID)
+	if err != nil {
+		sourceRows = nil // non-fatal: return summary without sources
+	}
+	var sources []gen.SummarySourceItem
+	for _, s := range sourceRows {
+		item := gen.SummarySourceItem{
+			SourceType: s.SourceType,
+			SourceId:   s.SourceID,
+		}
+		if len(s.SourceContext) > 0 {
+			var ctx map[string]any
+			if json.Unmarshal(s.SourceContext, &ctx) == nil {
+				item.SourceContext = &ctx
+			}
+		}
+		sources = append(sources, item)
+	}
+
 	writeJSON(w, http.StatusOK, gen.SummaryResponse{
 		SessionNumber:   sessionNumber,
 		Type:            gen.SummaryResponseType(summary.SummaryType),
@@ -297,6 +318,7 @@ func (h *Handler) GetV1SessionsSessionNumberSummary(w http.ResponseWriter, r *ht
 		Version:         int(summary.Version),
 		ContentMarkdown: summary.ContentMarkdown,
 		ContentJson:     &contentJSON,
+		Sources:         &sources,
 	})
 }
 
@@ -1104,6 +1126,7 @@ func (h *Handler) PostV1IngestAll(w http.ResponseWriter, r *http.Request) {
 			TermNumber:    int32(req.TermNumber),
 			SessionNumber: int32(sessionNum),
 			Obdobi:        req.Obdobi,
+			SkipVotes:     req.SkipVotes != nil && *req.SkipVotes,
 		})
 		if err != nil {
 			_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
@@ -1172,6 +1195,7 @@ func (h *Handler) PostV1IngestSessionsSessionNumber(w http.ResponseWriter, r *ht
 		TermNumber:    int32(req.TermNumber),
 		SessionNumber: int32(sessionNumber),
 		Obdobi:        req.Obdobi,
+		SkipVotes:     req.SkipVotes != nil && *req.SkipVotes,
 	})
 	if err != nil {
 		_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
