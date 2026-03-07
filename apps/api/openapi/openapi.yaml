@@ -31,6 +31,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReadyResponse"
+  /v1/config:
+    get:
+      operationId: getV1Config
+      responses:
+        "200":
+          description: runtime API configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiConfigResponse"
   /v1/sessions:
     get:
       operationId: getV1Sessions
@@ -457,6 +467,12 @@ components:
           type: object
           additionalProperties:
             type: string
+    ApiConfigResponse:
+      type: object
+      required: [read_only]
+      properties:
+        read_only:
+          type: boolean
     SessionListResponse:
       type: object
       required: [sessions]

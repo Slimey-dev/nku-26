@@ -1,6 +1,9 @@
 package config
 
-import "os"
+import (
+	"os"
+	"strings"
+)
 
 type Config struct {
 	ListenAddr         string
@@ -14,6 +17,7 @@ type Config struct {
 	SummaryWorkRoot    string
 	HlidacAPIURL       string
 	HlidacAPIKey       string
+	ReadOnly           bool
 }
 
 func FromEnv() Config {
@@ -29,6 +33,7 @@ func FromEnv() Config {
 		SummaryWorkRoot:    getenv("SUMMARY_WORK_ROOT", "/tmp/nku26-summary"),
 		HlidacAPIURL:       getenv("HLIDAC_API_URL", "https://api.hlidacstatu.cz"),
 		HlidacAPIKey:       getenv("HLIDAC_API_KEY", ""),
+		ReadOnly:           getenvBool("API_READ_ONLY", false),
 	}
 }
 
@@ -37,4 +42,20 @@ func getenv(k, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func getenvBool(k string, fallback bool) bool {
+	v, ok := os.LookupEnv(k)
+	if !ok {
+		return fallback
+	}
+
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }

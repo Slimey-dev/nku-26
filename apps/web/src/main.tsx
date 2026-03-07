@@ -6,6 +6,7 @@ import {
   createRoute,
   createRouter,
   RouterProvider,
+  redirect,
 } from "@tanstack/react-router";
 import { AdminIngestPage } from "./pages/AdminIngest";
 import { AdminBatchIngestPage } from "./pages/AdminBatchIngest";
@@ -20,6 +21,7 @@ import { HomePage } from "./pages/public/HomePage";
 import { SessionSummaryPage } from "./pages/public/SessionSummaryPage";
 import { SessionsListPage } from "./pages/public/SessionsListPage";
 import { SeatingPage } from "./pages/public/SeatingPage";
+import { fetchApiConfig } from "./lib/apiConfig";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -62,6 +64,12 @@ const adminLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin",
   component: AdminLayout,
+  beforeLoad: async () => {
+    const apiConfig = await fetchApiConfig();
+    if (apiConfig.read_only) {
+      throw redirect({ to: "/" });
+    }
+  },
 });
 
 const adminIndexRoute = createRoute({

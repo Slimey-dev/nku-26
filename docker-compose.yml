@@ -54,6 +54,7 @@ services:
       PYTHON_JOBS_WORK_ROOT: /tmp/nku26-jobs
       SUMMARIZER_IMAGE: nku26-summarizer:local
       SUMMARY_WORK_ROOT: /tmp/nku26-summary
+      API_READ_ONLY: ${API_READ_ONLY:-FALSE}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp:/tmp
