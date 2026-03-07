@@ -210,3 +210,35 @@ func (q *Queries) GetSummaryLatestBySessionAndType(ctx context.Context, arg GetS
 	)
 	return i, err
 }
+
+const getSummarySourcesBySummaryID = `-- name: GetSummarySourcesBySummaryID :many
+SELECT id, summary_id, source_type, source_id, source_context
+FROM summary_sources
+WHERE summary_id = $1
+`
+
+func (q *Queries) GetSummarySourcesBySummaryID(ctx context.Context, summaryID int64) ([]SummarySource, error) {
+	rows, err := q.db.Query(ctx, getSummarySourcesBySummaryID, summaryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SummarySource
+	for rows.Next() {
+		var i SummarySource
+		if err := rows.Scan(
+			&i.ID,
+			&i.SummaryID,
+			&i.SourceType,
+			&i.SourceID,
+			&i.SourceContext,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

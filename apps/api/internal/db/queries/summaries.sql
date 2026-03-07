@@ -41,3 +41,8 @@ SELECT
 FROM summaries
 WHERE session_id = $1 AND summary_type = $2 AND language = $3 AND version = $4
 LIMIT 1;
+
+-- name: GetSummarySourcesBySummaryID :many
+SELECT id, summary_id, source_type, source_id, source_context
+FROM summary_sources
+WHERE summary_id = $1;

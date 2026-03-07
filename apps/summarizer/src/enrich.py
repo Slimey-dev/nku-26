@@ -8,7 +8,6 @@ Architecture:
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 
@@ -19,6 +18,316 @@ log = logging.getLogger("summarizer")
 MAX_TOPICS = 12
 HAIKU_MAX_SEARCH_USES = 3
 
+# Domains blocked from web search results — disinformation & propaganda outlets
+BLOCKED_DOMAINS = [
+    # Czech disinformation sites
+    "novarepublika.cz",
+    "cz.sputniknews.com",
+    "ceskoaktualne.cz",
+    "aeronet.cz",
+    "zvedavec.org",
+    "bezpolitickekorektnosti.cz",
+    "parlamentnilisty.cz",
+    "protiproud.cz",
+    "svobodnenoviny.eu",
+    "tadesco.cz",
+    "tydenikobcanskepravo.cz",
+    "pravdive.eu",
+    "pravyprostor.cz",
+    "prvnizpravy.cz",
+    "outsidermedia.cz",
+    "nwoo.org",
+    "ac24.cz",
+    "cz24.news",
+    "ceskezpravy.eu",
+    "protiproud.info",
+    "aeronet.news",
+    "regionalninovinky.cz",
+    "ceskavec.com",
+    "dt24.cz",
+    "e-republika.cz",
+    "eurabia.cz",
+    "narodninoviny.cz",
+    "nejvic-info.cz",
+    "otevrisvoumysl.cz",
+    "pokec24.cz",
+    "raptor-tv.cz",
+    "vipnoviny.cz",
+    "veksvetla.cz",
+    "necenzurovanapravda.cz",
+    "necenzurujeme.cz",
+    "jihoceskenovinky.cz",
+    "jihomoravskenovinky.cz",
+    "karlovarskenovinky.cz",
+    "kralovehradeckenovinky.cz",
+    "moravskoslezskenovinky.cz",
+    "olomouckenovinky.cz",
+    "novinkyvysocina.cz",
+    "pardubickenovinky.cz",
+    "plzenskenovinky.cz",
+    "prazskenovinky.cz",
+    "stredoceskenovinky.cz",
+    "usteckenovinky.cz",
+    "zlinskenovinky.cz",
+    "pravyprostor.net",
+    "zpravy.dt24.cz",
+    "zvedavec.news",
+    # Russian state media & proxies
+    "sputniknews.com",
+    "1tv.live",
+    "1tv.ru",
+    "bgtrk.ru",
+    "journal-neo.org",
+    "journal-neo.su",
+    "katehon.com",
+    "ntv.ru",
+    "orientalreview.org",
+    "ren.tv",
+    "rt.com",
+    "rtarabic.com",
+    "rtde.world",
+    "rtde.xyz",
+    "smotrim.ru",
+    "snanews.de",
+    "sputnikarabic.ae",
+    "swentr.site",
+    "tsargrad.tv",
+    "tvc.ru",
+    "tvzvezda.ru",
+    "vgtrk.ru",
+    "eadaily.com",
+    "fondsk.ru",
+    "lenta.ru",
+    "orientalreview.su",
+    "rt.rs",
+    "rubaltic.ru",
+    "southfront.press",
+    "strategic-culture.su",
+    "tvci.ru",
+    "1prime.ru",
+    "1tv.com",
+    "1tvrus.com",
+    "actualidad-rt.com",
+    "adygtv.ru",
+    "alaniatv.ru",
+    "armeniasputnik.am",
+    "armystandard.ru",
+    "baltnews.com",
+    "belgorodtv.ru",
+    "biratv.ru",
+    "br-tvr.ru",
+    "cheltv.ru",
+    "chgtrk.ru",
+    "dontr.ru",
+    "elaltay.ru",
+    "esrt.online",
+    "esrt.press",
+    "freeintertv.com",
+    "gtrf.ru",
+    "gtrk-kaluga.ru",
+    "gtrk-kostroma.ru",
+    "gtrk-saratov.ru",
+    "gtrk-volga.ru",
+    "gtrk-vyatka.ru",
+    "gtrk.ru",
+    "gtrk.tv",
+    "gtrkamur.ru",
+    "gtrkchita.ru",
+    "gtrkdagestan.ru",
+    "gtrkkchr.ru",
+    "gtrkkursk.ru",
+    "gtrkmariel.ru",
+    "gtrkoka.ru",
+    "gtrkpskov.ru",
+    "gtrksakha.ru",
+    "gtrksmolensk.ru",
+    "gtrktuva.ru",
+    "gtrkvainah.tv",
+    "ingushetiatv.ru",
+    "inosmi.ru",
+    "ivteleradio.ru",
+    "iz.ru",
+    "jinrieluosi.cn",
+    "kamchatka.tv",
+    "kubantv.ru",
+    "live-tv-channels.org",
+    "livehdtv.net",
+    "lotosgtrk.ru",
+    "mordoviatv.ru",
+    "murman.tv",
+    "noticiabrasil.net.br",
+    "nsktv.ru",
+    "ontvtime.tv",
+    "pomorie.ru",
+    "pressria.ru",
+    "radiozvezda.ru",
+    "region-tyumen.ru",
+    "rossiyasegodnya.com",
+    "rt-russian.livejournal.com",
+    "rtde.life",
+    "rtde.live",
+    "rtde.me",
+    "rtde.team",
+    "rtde.tech",
+    "rtde.website",
+    "rtenfrance.tv",
+    "russia58.tv",
+    "russiatoday.ru",
+    "spnfa.ir",
+    "sputnik-abkhazia.info",
+    "sputnik-georgia.com",
+    "sputnik-ossetia.com",
+    "sputnik-tj.com",
+    "sputnik.az",
+    "sputnik.by",
+    "sputnik.kg",
+    "sputnik.kz",
+    "sputnikglobe.com",
+    "sputniknews.cn",
+    "sputniknews.in",
+    "sputniknews.jp",
+    "sputniknewslv.com",
+    "sputnikportal.rs",
+    "stavropolye.tv",
+    "tok.media",
+    "trt-tv.ru",
+    "tv-karelia.ru",
+    "tvsamara.ru",
+    "tvtomsk.ru",
+    "udmtv.ru",
+    "ugoria.tv",
+    "ukraina.ru",
+    "vesti-kaliningrad.ru",
+    "vesti-kalmykia.ru",
+    "vesti-krasnoyarsk.ru",
+    "vesti-lipetsk.ru",
+    "vesti-omsk.ru",
+    "vesti-perm.ru",
+    "vesti-sochi.tv",
+    "vesti-ural.ru",
+    "vesti-yamal.ru",
+    "vesti-yaroslavl.ru",
+    "vesti.ru",
+    "vesti22.tv",
+    "vesti42.ru",
+    "vesti53.com",
+    "vestidv.ru",
+    "vestiirk.ru",
+    "vestikbr.ru",
+    "vestinn.ru",
+    "vestiorel.ru",
+    "vestiprim.ru",
+    "vestirama.ru",
+    "vestitambov.ru",
+    "vestitula.ru",
+    "vestivrn.ru",
+    "vgtrk.com",
+    "vladtv.ru",
+    "volgograd-trv.ru",
+    "wwitv.com",
+    "zvezdaweekly.ru",
+    "mobileapiru.com",
+    "news-front.su",
+    "noticiaslatam.lat",
+    "redstar.ru",
+    "rg.ru",
+    "ria.ru",
+    "rtde.domains",
+    "rtde.info",
+    "rtde.online",
+    "rtde.press",
+    "rtde.site",
+    "rtde.top",
+    "rtr-planeta.com",
+    "spb.ru",
+    "sputniknews-uz.com",
+    "sputniknews.africa",
+    "sputniknews.gr",
+    "sputniknews.kz",
+    "sputniknews.lt",
+    "sputniknews.ru",
+    "voiceofeurope.com",
+    "a-russia.ru",
+    "allmake.net",
+    "federalnoe.tv",
+    "ficus.tv",
+    "freedert.online",
+    "galam-tv.com",
+    "gipnomag.ru",
+    "glaz-tv.net",
+    "glaz.tv",
+    "icanlive.tv",
+    "kino24.online",
+    "livetvcentral.com",
+    "mediabay.tv",
+    "naoblake.com",
+    "on24tv.ru",
+    "ottv.xyz",
+    "ru1.su",
+    "rus24tv.net",
+    "russia.tv",
+    "rutv.pw",
+    "rutv.work",
+    "serial2go.com",
+    "serialrus.tv",
+    "sezon.tv",
+    "smotreshka.tv",
+    "smotret-tv.live",
+    "sputnik.tj",
+    "sputnik24.tv",
+    "sweet-tv.net",
+    "tas-ix.tv",
+    "telegoo.cc",
+    "teleon.tv",
+    "televizorus.online",
+    "tv-100.com",
+    "tv-only.online",
+    "tv124.top",
+    "tv159.top",
+    "tv2free.ru",
+    "tv38.top",
+    "tv96.top",
+    "tvrf.city",
+    "uztv.top",
+    "viaway.com",
+    "vsevtv.com",
+    "2tv.one",
+    "awtv.ru",
+    "dert.online",
+    "dert.site",
+    "dert.tech",
+    "freeassange.tech",
+    "freede.tech",
+    "ictv.cc",
+    "kinorai.org",
+    "news-front.info",
+    "news.front.su",
+    "oz.sputniknews-uz.com",
+    "peontv.com",
+    "rossia1.online",
+    "rossiya1.com",
+    "rt.programmier-opa.de",
+    "rtde.agency",
+    "rtde.expert",
+    "rtde.media",
+    "rtde.org",
+    "rtdefree.info",
+    "rtdefree.online",
+    "rtdefree.tech",
+    "rtnewsde.com",
+    "rtnewsde.online",
+    "rtnewsde.pro",
+    "rtnewsde.site",
+    "rtnewsde.tech",
+    "rtr-planeta.ru",
+    "rutv.monster",
+    "spbtv.online",
+    "strategic-culture.org",
+    "televizor.media",
+    "tverkran.net",
+    "uzbektv.net",
+]
+
 # --- Prompts ---
 
 TOPIC_EXTRACTION_PROMPT = """\
@@ -27,19 +336,17 @@ Jsi analytik jednání Poslanecké sněmovny ČR. Dostaneš hotový souhrn jedn�
 Tvým úkolem je identifikovat konkrétní tvrzení, návrhy zákonů, čísla a fakta \
 ze souhrnu, která by bylo užitečné ověřit nebo obohatit o kontext z webu.
 
-Vrať JSON pole (max {max_topics} položek) s objekty:
-{{
-  "query": "vyhledávací dotaz v češtině pro web search",
-  "section": "název sekce souhrnu, kde se tvrzení nachází",
-  "claim": "konkrétní tvrzení nebo fakt, který chceš ověřit/obohatit"
-}}
+Identifikuj max {max_topics} témat a pro každé vyplň:
+- query: vyhledávací dotaz v češtině pro web search
+- section: název sekce souhrnu, kde se tvrzení nachází
+- claim: konkrétní tvrzení nebo fakt, který chceš ověřit/obohatit
 
 PRAVIDLA:
 - Zaměř se na: návrhy zákonů (čísla sněmovních tisků), jmenovaná usnesení, \
   konkrétní finanční částky, kontroverzní tvrzení poslanců, hlasování.
 - NEZKOUMEJ procedurální poznámky (přerušení, změny programu).
 - Dotazy piš v češtině, konkrétně a stručně.
-- Vrať POUZE validní JSON pole, nic jiného.
+- Výsledky odevzdej pomocí nástroje submit_topics.
 """
 
 SEARCH_AGENT_PROMPT = """\
@@ -65,7 +372,7 @@ jako rozbalovací bloky (<details>) ihned za relevantní tvrzení nebo odstavec.
 
 Formát vloženého bloku:
 <details>
-<summary>🌐 Kontext z webu: {{stručný popis}}</summary>
+<summary>Kontext z webu: {{stručný popis}}</summary>
 
 Stručný kontext (2–4 věty) z webových zdrojů doplňující, upřesňující nebo \
 ověřující tvrzení výše. Odkazuj na zdroje značkami [N].
@@ -80,13 +387,47 @@ PRAVIDLA:
 - Na konci NEPŘIDÁVEJ seznam zdrojů — ten bude doplněn automaticky.
 - Pokud výzkum nepřinesl užitečné informace k danému tvrzení, nevkládej nic.
 - Piš výhradně česky.
+- Nepoužívej žádné emotikony.
 - Vrať CELÝ souhrn s vloženými <details> bloky.
 """
 
 
 def identify_topics(client, summary_md: str) -> list[dict]:
-    """Pass 3a: Sonnet identifies claims/topics to research."""
+    """Pass 3a: Sonnet identifies claims/topics to research via tool_use."""
     prompt = TOPIC_EXTRACTION_PROMPT.replace("{max_topics}", str(MAX_TOPICS))
+
+    topic_tool = {
+        "name": "submit_topics",
+        "description": "Submit the list of identified topics for web research.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "topics": {
+                    "type": "array",
+                    "description": f"List of topics to research (max {MAX_TOPICS}).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Vyhledávací dotaz v češtině.",
+                            },
+                            "section": {
+                                "type": "string",
+                                "description": "Název sekce souhrnu.",
+                            },
+                            "claim": {
+                                "type": "string",
+                                "description": "Konkrétní tvrzení nebo fakt k ověření.",
+                            },
+                        },
+                        "required": ["query", "section", "claim"],
+                    },
+                },
+            },
+            "required": ["topics"],
+        },
+    }
 
     t0 = time.monotonic()
     log.info("Pass3a | topic extraction | >>> USER (%d chars)", len(summary_md))
@@ -95,38 +436,24 @@ def identify_topics(client, summary_md: str) -> list[dict]:
         model=SYNTHESIS_MODEL,
         max_tokens=2048,
         system=prompt,
+        tools=[topic_tool],
+        tool_choice={"type": "tool", "name": "submit_topics"},
         messages=[{"role": "user", "content": summary_md}],
     )
 
     dur = time.monotonic() - t0
     in_tok = response.usage.input_tokens if response.usage else 0
     out_tok = response.usage.output_tokens if response.usage else 0
-
-    text_blocks = [b.text for b in response.content if b.type == "text"]
-    raw = "\n".join(text_blocks).strip()
-
     log.info("Pass3a | topic extraction | in=%d out=%d tokens | %.1fs", in_tok, out_tok, dur)
-    log.info("Pass3a | topic extraction | <<< ASSISTANT:\n%s", raw)
 
-    # Strip markdown code fences if present
-    json_str = raw
-    if json_str.startswith("```"):
-        # Remove opening fence (```json or ```)
-        json_str = json_str.split("\n", 1)[1] if "\n" in json_str else json_str[3:]
-        # Remove closing fence
-        if json_str.endswith("```"):
-            json_str = json_str[: -3]
-        json_str = json_str.strip()
+    for block in response.content:
+        if block.type == "tool_use" and block.name == "submit_topics":
+            topics = block.input.get("topics", [])
+            log.info("Pass3a | extracted %d topics via tool_use", len(topics))
+            return topics[:MAX_TOPICS]
 
-    try:
-        topics = json.loads(json_str)
-        if not isinstance(topics, list):
-            log.warning("Pass3a | expected JSON array, got %s", type(topics).__name__)
-            return []
-        return topics[:MAX_TOPICS]
-    except json.JSONDecodeError as e:
-        log.warning("Pass3a | failed to parse JSON: %s", e)
-        return []
+    log.warning("Pass3a | no tool_use block found in response")
+    return []
 
 
 def research_topic(client, topic: dict) -> dict:
@@ -148,6 +475,7 @@ def research_topic(client, topic: dict) -> dict:
             "type": "web_search_20250305",
             "name": "web_search",
             "max_uses": HAIKU_MAX_SEARCH_USES,
+            "blocked_domains": BLOCKED_DOMAINS,
         }],
         messages=[{"role": "user", "content": user_msg}],
     )
@@ -163,6 +491,7 @@ def research_topic(client, topic: dict) -> dict:
                 "type": "web_search_20250305",
                 "name": "web_search",
                 "max_uses": HAIKU_MAX_SEARCH_USES,
+                "blocked_domains": BLOCKED_DOMAINS,
             }],
             messages=[
                 {"role": "user", "content": user_msg},
