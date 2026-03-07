@@ -40,6 +40,9 @@ export function Footer() {
             &copy; {new Date().getFullYear()} Vytvořeno na hackathonu NKU26.
             Data: psp.cz, hlidacstatu.cz, NKOD
           </p>
+          <p className="text-xs text-text-muted italic max-w-xs text-center md:text-right">
+            Shrnutí jsou generována umělou inteligencí a je třeba na to brát ohled.
+          </p>
         </div>
       </div>
     </footer>
