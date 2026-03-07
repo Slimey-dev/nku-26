@@ -17,14 +17,14 @@ SELECT
   u.utterance_seq,
   u.text_clean,
   u.source_speech_url,
-  COALESCE(u.speaker_label_raw, m.full_name) AS speaker_label_raw,
+  COALESCE(u.speaker_label_raw, m.full_name, hs.full_name) AS speaker_label_raw,
   u.started_at,
   u.duration_seconds,
   u.session_day_id,
   u.agenda_item_id,
   u.member_id,
-  COALESCE(m.full_name, u.speaker_label_raw) AS member_name,
-  COALESCE(u.political_party, m.candidate_party) AS member_party,
+  COALESCE(m.full_name, hs.full_name, u.speaker_label_raw) AS member_name,
+  COALESCE(u.political_party, m.candidate_party, hs.political_party) AS member_party,
   a.agenda_number,
   a.title AS agenda_title,
   d.day_order,
@@ -32,6 +32,7 @@ SELECT
 FROM utterances u
 JOIN session_days d ON d.id = u.session_day_id
 LEFT JOIN members m ON m.id = u.member_id
+LEFT JOIN hlidac_speaker_stubs hs ON hs.id = u.speaker_stub_id
 LEFT JOIN agenda_items a ON a.id = u.agenda_item_id
 WHERE d.session_id = (
   SELECT s.id FROM sessions s JOIN terms t ON t.id = s.term_id
@@ -210,16 +211,17 @@ SELECT
   u.utterance_seq,
   u.text_clean,
   u.source_speech_url,
-  COALESCE(u.speaker_label_raw, m.full_name) AS speaker_label_raw,
+  COALESCE(u.speaker_label_raw, m.full_name, hs.full_name) AS speaker_label_raw,
   u.speaker_role_raw,
-  COALESCE(m.full_name, u.speaker_label_raw) AS member_name,
+  COALESCE(m.full_name, hs.full_name, u.speaker_label_raw) AS member_name,
   m.psp_person_id AS member_psp_id,
-  COALESCE(u.political_party, m.candidate_party) AS political_party,
+  COALESCE(u.political_party, m.candidate_party, hs.political_party) AS political_party,
   a.title AS agenda_title,
   d.day_order
 FROM utterances u
 JOIN session_days d ON d.id = u.session_day_id
 LEFT JOIN members m ON m.id = u.member_id
+LEFT JOIN hlidac_speaker_stubs hs ON hs.id = u.speaker_stub_id
 LEFT JOIN agenda_items a ON a.id = u.agenda_item_id
 WHERE d.session_id = (
   SELECT s.id FROM sessions s JOIN terms t ON t.id = s.term_id

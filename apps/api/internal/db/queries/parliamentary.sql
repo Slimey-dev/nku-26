@@ -81,7 +81,7 @@ DO UPDATE SET
   electoral_region = EXCLUDED.electoral_region,
   candidate_party = EXCLUDED.candidate_party,
   profile_url = EXCLUDED.profile_url,
-  hlidac_osoba_id = EXCLUDED.hlidac_osoba_id,
+  hlidac_osoba_id = COALESCE(EXCLUDED.hlidac_osoba_id, members.hlidac_osoba_id),
   last_seen_run_id = EXCLUDED.last_seen_run_id
 RETURNING id;
 
@@ -215,13 +215,14 @@ RETURNING id;
 
 -- name: UpsertUtterance :one
 INSERT INTO utterances (
-  session_day_id, agenda_item_id, member_id, speaker_label_raw, speaker_role_raw, utterance_seq, text_raw, text_clean, source_speech_url, source_anchor, started_at, ended_at, audio_url, video_ref, hlidac_id, political_party, word_count, duration_seconds, last_seen_run_id
+  session_day_id, agenda_item_id, member_id, speaker_stub_id, speaker_label_raw, speaker_role_raw, utterance_seq, text_raw, text_clean, source_speech_url, source_anchor, started_at, ended_at, audio_url, video_ref, hlidac_id, political_party, word_count, duration_seconds, last_seen_run_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (session_day_id, source_speech_url, source_anchor)
 DO UPDATE SET
   agenda_item_id = EXCLUDED.agenda_item_id,
   member_id = EXCLUDED.member_id,
+  speaker_stub_id = EXCLUDED.speaker_stub_id,
   speaker_label_raw = EXCLUDED.speaker_label_raw,
   speaker_role_raw = EXCLUDED.speaker_role_raw,
   utterance_seq = EXCLUDED.utterance_seq,
@@ -237,6 +238,18 @@ DO UPDATE SET
   duration_seconds = EXCLUDED.duration_seconds,
   last_seen_run_id = EXCLUDED.last_seen_run_id
 RETURNING id;
+
+-- name: UpsertHlidacSpeakerStub :one
+INSERT INTO hlidac_speaker_stubs (
+  hlidac_osoba_id, full_name, political_party, last_seen_run_id
+)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (hlidac_osoba_id)
+DO UPDATE SET
+  full_name = EXCLUDED.full_name,
+  political_party = COALESCE(EXCLUDED.political_party, hlidac_speaker_stubs.political_party),
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id, canonical_member_id;
 
 -- name: UpsertAgendaChunk :one
 INSERT INTO agenda_chunks (
@@ -301,18 +314,24 @@ DO UPDATE SET
   last_seen_run_id = EXCLUDED.last_seen_run_id
 RETURNING id;
 
--- name: UpsertMemberByHlidacId :one
-INSERT INTO members (
-  psp_person_id, full_name, titles_prefix, titles_suffix, birth_date, electoral_region, candidate_party, profile_url, hlidac_osoba_id, last_seen_run_id
-)
-VALUES ($1, $2, NULL, NULL, NULL, NULL, $3, '', $4, $5)
-ON CONFLICT (psp_person_id)
-DO UPDATE SET
-  full_name = EXCLUDED.full_name,
-  candidate_party = EXCLUDED.candidate_party,
-  hlidac_osoba_id = EXCLUDED.hlidac_osoba_id,
-  last_seen_run_id = EXCLUDED.last_seen_run_id
-RETURNING id;
+-- name: LinkHlidacSpeakerStubToMember :exec
+UPDATE hlidac_speaker_stubs
+SET canonical_member_id = $2,
+    last_seen_run_id = $3
+WHERE id = $1;
+
+-- name: LinkUtterancesBySpeakerStubToMember :exec
+UPDATE utterances
+SET member_id = $2
+WHERE speaker_stub_id = $1
+  AND member_id IS NULL;
+
+-- name: SetMemberHlidacOsobaID :exec
+UPDATE members
+SET hlidac_osoba_id = $2,
+    last_seen_run_id = $3
+WHERE id = $1
+  AND (hlidac_osoba_id IS NULL OR hlidac_osoba_id = '');
 
 -- name: CountUtterancesBySession :one
 SELECT COUNT(*)::bigint
