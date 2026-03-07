@@ -6,128 +6,157 @@ import {
   createRoute,
   createRouter,
   RouterProvider,
-  Outlet,
-  Link,
+  useParams,
 } from "@tanstack/react-router";
+
+// Layouts
+import { UserLayout } from "./components/UserLayout";
+import { AdminLayout } from "./components/AdminLayout";
+
+// User-facing pages
+import { HomePage } from "./pages/HomePage";
+import { SessionListPage } from "./pages/SessionListPage";
+import { SessionDetailPage } from "./pages/SessionDetailPage";
+import { MemberListPage } from "./pages/MemberListPage";
+import { MemberDetailPage } from "./pages/MemberDetailPage";
+import { VoteListPage } from "./pages/VoteListPage";
+import { VoteDetailPage } from "./pages/VoteDetailPage";
+import { FactCheckListPage } from "./pages/FactCheckListPage";
+import { MemberSeatMapPage } from "./pages/MemberSeatMap";
+
+// Admin pages (existing)
 import { AdminIngestPage } from "./pages/AdminIngest";
 import { AdminBatchIngestPage } from "./pages/AdminBatchIngest";
 import { AdminSummarizePage } from "./pages/AdminSummarize";
-import { SessionTranscriptBrowserPage } from "./pages/SessionTranscriptBrowser";
-import { MemberSeatMapPage } from "./pages/MemberSeatMap";
-import { MemberScrapePage } from "./pages/MemberScrape";
 import { AdminEnrichPage } from "./pages/AdminEnrich";
+import { MemberScrapePage } from "./pages/MemberScrape";
+import { SessionTranscriptBrowserPage } from "./pages/SessionTranscriptBrowser";
+
 import "./index.css";
 
 const queryClient = new QueryClient();
 
-function Layout() {
-  return (
-    <div className="min-h-screen p-6">
-      <header className="mb-6 rounded-xl bg-white/70 p-4 shadow-sm backdrop-blur">
-        <h1 className="m-0 text-2xl font-bold">GovPolicy Portal</h1>
-        <nav className="mt-2 flex gap-4 text-sm">
-          <Link to="/" className="text-accent">
-            Home
-          </Link>
-          <Link to="/jobs" className="text-accent">
-            Jobs
-          </Link>
-          <Link to="/admin/ingest" className="text-accent">
-            Ingest Session
-          </Link>
-          <Link to="/admin/batch" className="text-accent">
-            Ingest All
-          </Link>
-          <Link to="/admin/summarize" className="text-accent">
-            Summarize
-          </Link>
-          <Link to="/admin/enrich" className="text-accent">
-            Enrich
-          </Link>
-          <Link to="/sessions" className="text-accent">
-            Transcripts
-          </Link>
-          <Link to="/seats" className="text-accent">
-            Seats
-          </Link>
-          <Link to="/admin/member-scrape" className="text-accent">
-            Refresh Members
-          </Link>
-        </nav>
-      </header>
-      <main className="rounded-xl bg-white p-6 shadow-sm">
-        <Outlet />
-      </main>
-    </div>
-  );
+// Param wrapper components
+function SessionDetailWrapper() {
+  const { sessionNumber } = useParams({ strict: false }) as { sessionNumber: string };
+  return <SessionDetailPage sessionNumber={sessionNumber} />;
+}
+function MemberDetailWrapper() {
+  const { memberId } = useParams({ strict: false }) as { memberId: string };
+  return <MemberDetailPage memberId={memberId} />;
+}
+function VoteDetailWrapper() {
+  const { voteId } = useParams({ strict: false }) as { voteId: string };
+  return <VoteDetailPage voteId={voteId} />;
 }
 
-function HomePage() {
-  return <p>Hackathon scaffold ready. API, jobs, and infra are wired.</p>;
-}
+// ── Root: user-facing layout ──
+const rootRoute = createRootRoute({ component: UserLayout });
 
-function JobsPage() {
-  return <p>Job explorer placeholder. Next step is domain workflow UI.</p>;
-}
-
-const rootRoute = createRootRoute({ component: Layout });
+// ── User routes ──
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   component: HomePage,
 });
-const jobsRoute = createRoute({
+const sessionListRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/jobs",
-  component: JobsPage,
+  path: "/schuze",
+  component: SessionListPage,
+});
+const sessionDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/schuze/$sessionNumber",
+  component: SessionDetailWrapper,
+});
+const memberListRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/poslanci",
+  component: MemberListPage,
+});
+const memberDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/poslanci/$memberId",
+  component: MemberDetailWrapper,
+});
+const voteListRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/hlasovani",
+  component: VoteListPage,
+});
+const voteDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/hlasovani/$voteId",
+  component: VoteDetailWrapper,
+});
+const factCheckRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/fact-checky",
+  component: FactCheckListPage,
+});
+const seatMapRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/mapa",
+  component: MemberSeatMapPage,
+});
+
+// ── Admin routes (under admin layout) ──
+const adminRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "admin",
+  component: AdminLayout,
 });
 const adminIngestRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => adminRoute,
   path: "/admin/ingest",
   component: AdminIngestPage,
 });
 const adminBatchRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => adminRoute,
   path: "/admin/batch",
   component: AdminBatchIngestPage,
 });
 const adminSummarizeRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => adminRoute,
   path: "/admin/summarize",
   component: AdminSummarizePage,
 });
-const sessionsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/sessions",
-  component: SessionTranscriptBrowserPage,
-});
-const seatsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/seats",
-  component: MemberSeatMapPage,
+const adminEnrichRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/admin/enrich",
+  component: AdminEnrichPage,
 });
 const memberScrapeRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => adminRoute,
   path: "/admin/member-scrape",
   component: MemberScrapePage,
 });
-const adminEnrichRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/admin/enrich",
-  component: AdminEnrichPage,
+const adminTranscriptsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/admin/transcripts",
+  component: SessionTranscriptBrowserPage,
 });
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
-  jobsRoute,
-  adminIngestRoute,
-  adminBatchRoute,
-  adminSummarizeRoute,
-  sessionsRoute,
-  seatsRoute,
-  memberScrapeRoute,
-  adminEnrichRoute,
+  sessionListRoute,
+  sessionDetailRoute,
+  memberListRoute,
+  memberDetailRoute,
+  voteListRoute,
+  voteDetailRoute,
+  factCheckRoute,
+  seatMapRoute,
+  adminRoute.addChildren([
+    adminIngestRoute,
+    adminBatchRoute,
+    adminSummarizeRoute,
+    adminEnrichRoute,
+    memberScrapeRoute,
+    adminTranscriptsRoute,
+  ]),
 ]);
+
 const router = createRouter({ routeTree });
 
 declare module "@tanstack/react-router" {
