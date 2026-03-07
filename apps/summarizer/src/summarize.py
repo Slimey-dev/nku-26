@@ -138,7 +138,7 @@ def synthesize_summary(client, briefings: list[str], session_number: str) -> str
     return assistant_text
 
 
-def run_summarizer_agent(workspace: str) -> dict:
+def run_summarizer_agent(workspace: str, web_enrichment_enabled: bool = True) -> dict:
     """Run the four-pass summarizer pipeline.
 
     Pass 1: Extract briefings from each chunk (Haiku — cheap, parallel-ready)
@@ -148,6 +148,7 @@ def run_summarizer_agent(workspace: str) -> dict:
 
     Args:
         workspace: Absolute path to workspace directory with chunk files.
+        web_enrichment_enabled: Whether to run the existing web enrichment pass.
 
     Returns:
         Dict with 'summary' (markdown str), 'briefings' (list of dicts),
@@ -183,8 +184,12 @@ def run_summarizer_agent(workspace: str) -> dict:
     summary_md = synthesize_summary(client, briefing_texts, session_number)
 
     # Pass 3: Web enrichment
-    log.info("=== Pass 3: Web Enrichment ===")
-    enriched_md, web_sources = run_enrichment(client, summary_md)
+    if web_enrichment_enabled:
+        log.info("=== Pass 3: Web Enrichment ===")
+        enriched_md, web_sources = run_enrichment(client, summary_md)
+    else:
+        log.info("=== Pass 3: Web Enrichment Skipped ===")
+        enriched_md, web_sources = summary_md, []
 
     # Pass 4: NKOD enrichment
     log.info("=== Pass 4: NKOD Enrichment ===")

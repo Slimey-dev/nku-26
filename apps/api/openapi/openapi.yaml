@@ -384,6 +384,12 @@ paths:
           schema:
             type: integer
             format: int64
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEnrichSummaryRequest"
       responses:
         "202":
           description: accepted
@@ -1111,6 +1117,18 @@ components:
         mode:
           type: string
           enum: [full, test]
+        web_enrichment_enabled:
+          type: boolean
+          default: true
+    CreateEnrichSummaryRequest:
+      type: object
+      properties:
+        web_enrichment_enabled:
+          type: boolean
+          default: true
+        nkod_enrichment_enabled:
+          type: boolean
+          default: true
     CreateMemberScrapeRequest:
       type: object
       required: [term_number]

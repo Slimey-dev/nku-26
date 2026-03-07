@@ -3,13 +3,16 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import time
 import urllib.parse
 import urllib.request
+from urllib.error import URLError
 
 log = logging.getLogger("summarizer")
 
 MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024
-DOWNLOAD_TIMEOUT_SECONDS = 20
+DOWNLOAD_TIMEOUT_SECONDS = 90
+MAX_DOWNLOAD_ATTEMPTS = 2
 SUPPORTED_FORMAT_HINTS = ("csv", "json", "jsonl", "xml", "txt", "text", "tsv")
 BLOCKED_EXTENSIONS = (".xlsx", ".xls", ".ods", ".zip", ".pdf", ".doc", ".docx")
 
@@ -110,34 +113,59 @@ def download_distribution(choice: dict, workspace: str) -> dict | None:
     request = urllib.request.Request(
         url, headers={"User-Agent": "nku26-summarizer/0.1"}
     )
-    with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
-        content_length = response.headers.get("Content-Length")
-        if content_length:
-            try:
-                if int(content_length) > MAX_DOWNLOAD_BYTES:
+    last_error: Exception | None = None
+    artifact_path = ""
+    for attempt in range(1, MAX_DOWNLOAD_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(
+                request, timeout=DOWNLOAD_TIMEOUT_SECONDS
+            ) as response:
+                content_length = response.headers.get("Content-Length")
+                if content_length:
+                    try:
+                        if int(content_length) > MAX_DOWNLOAD_BYTES:
+                            log.warning(
+                                "Pass4d | skip oversized distribution | url=%s bytes=%s",
+                                url,
+                                content_length,
+                            )
+                            return None
+                    except ValueError:
+                        pass
+
+                body = response.read(MAX_DOWNLOAD_BYTES + 1)
+                if len(body) > MAX_DOWNLOAD_BYTES:
                     log.warning(
-                        "Pass4d | skip oversized distribution | url=%s bytes=%s",
-                        url,
-                        content_length,
+                        "Pass4d | skip oversized downloaded payload | url=%s", url
                     )
                     return None
-            except ValueError:
-                pass
 
-        body = response.read(MAX_DOWNLOAD_BYTES + 1)
-        if len(body) > MAX_DOWNLOAD_BYTES:
-            log.warning("Pass4d | skip oversized downloaded payload | url=%s", url)
-            return None
-
-        artifact_dir = artifact_dir_for_dataset(
-            workspace, choice.get("dataset_iri", url)
+                artifact_dir = artifact_dir_for_dataset(
+                    workspace, choice.get("dataset_iri", url)
+                )
+                ext = _guess_extension(
+                    url, choice.get("media_type", ""), choice.get("format", "")
+                )
+                artifact_path = os.path.join(artifact_dir, f"raw{ext}")
+                with open(artifact_path, "wb") as f:
+                    f.write(body)
+            break
+        except (TimeoutError, URLError) as exc:
+            last_error = exc
+            log.warning(
+                "Pass4d | dataset download failed | attempt=%d/%d | url=%s | %s",
+                attempt,
+                MAX_DOWNLOAD_ATTEMPTS,
+                url,
+                exc,
+            )
+            if attempt < MAX_DOWNLOAD_ATTEMPTS:
+                time.sleep(2)
+    else:
+        log.warning(
+            "Pass4d | giving up on dataset download | url=%s | %s", url, last_error
         )
-        ext = _guess_extension(
-            url, choice.get("media_type", ""), choice.get("format", "")
-        )
-        artifact_path = os.path.join(artifact_dir, f"raw{ext}")
-        with open(artifact_path, "wb") as f:
-            f.write(body)
+        return None
 
     return {
         "dataset_iri": choice.get("dataset_iri", ""),

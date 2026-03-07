@@ -3,13 +3,16 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import urllib.parse
 import urllib.request
+from urllib.error import URLError
 
 log = logging.getLogger("summarizer")
 
 NKOD_SPARQL_ENDPOINT = "https://data.gov.cz/sparql"
-DEFAULT_TIMEOUT_SECONDS = 40
+DEFAULT_TIMEOUT_SECONDS = 120
+MAX_REQUEST_ATTEMPTS = 2
 GENERIC_TERMS = {
     "data",
     "dataset",
@@ -267,9 +270,36 @@ def run_sparql_query(query: str) -> dict:
             "User-Agent": "nku26-summarizer/0.1",
         },
     )
-    with urllib.request.urlopen(request, timeout=DEFAULT_TIMEOUT_SECONDS) as response:
-        payload = response.read().decode("utf-8")
-    return json.loads(payload)
+
+    last_error: Exception | None = None
+    for attempt in range(1, MAX_REQUEST_ATTEMPTS + 1):
+        t0 = time.monotonic()
+        try:
+            with urllib.request.urlopen(
+                request, timeout=DEFAULT_TIMEOUT_SECONDS
+            ) as response:
+                payload = response.read().decode("utf-8")
+            log.info(
+                "Pass4b | nkod sparql request ok | attempt=%d/%d | %.1fs | bytes=%d",
+                attempt,
+                MAX_REQUEST_ATTEMPTS,
+                time.monotonic() - t0,
+                len(payload),
+            )
+            return json.loads(payload)
+        except (TimeoutError, URLError, json.JSONDecodeError) as exc:
+            last_error = exc
+            log.warning(
+                "Pass4b | nkod sparql request failed | attempt=%d/%d | %.1fs | %s",
+                attempt,
+                MAX_REQUEST_ATTEMPTS,
+                time.monotonic() - t0,
+                exc,
+            )
+            if attempt < MAX_REQUEST_ATTEMPTS:
+                time.sleep(2)
+
+    raise RuntimeError(f"NKOD SPARQL query failed: {last_error}")
 
 
 def _binding_value(binding: dict, key: str) -> str:
@@ -379,6 +409,20 @@ def search_nkod_datasets(
         return []
 
     query = build_nkod_query(query_terms, limit)
+    log.info(
+        "Pass4b | nkod search start | claim=%s | section=%s | query=%s | terms=%s | limit=%d",
+        claim_task.get("claim_id", "?"),
+        claim_task.get("section", ""),
+        claim_task.get("search_query", ""),
+        ", ".join(query_terms),
+        limit,
+    )
+    log.info(
+        "Pass4b | nkod sparql preview | claim=%s | %s",
+        claim_task.get("claim_id", "?"),
+        query[:1200] + ("..." if len(query) > 1200 else ""),
+    )
+    t0 = time.monotonic()
     response = run_sparql_query(query)
     bindings = response.get("results", {}).get("bindings", [])
     candidates = group_candidate_bindings(bindings)
@@ -389,9 +433,10 @@ def search_nkod_datasets(
 
     candidates.sort(key=lambda item: item.get("score", 0.0), reverse=True)
     log.info(
-        "Pass4b | nkod search | claim=%s | terms=%s | candidates=%d",
+        "Pass4b | nkod search complete | claim=%s | terms=%s | candidates=%d | %.1fs",
         claim_task.get("claim_id", "?"),
         ", ".join(query_terms),
         len(candidates),
+        time.monotonic() - t0,
     )
     return candidates[:limit]

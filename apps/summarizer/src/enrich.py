@@ -849,9 +849,17 @@ def collect_nkod_candidates(
     candidates: list[dict] = []
     seen_pairs: set[tuple[str, str]] = set()
     for task in claim_tasks:
-        task_candidates = search_nkod_datasets(
-            task, base_summary_md, limit=MAX_NKOD_CANDIDATES_PER_TOPIC
-        )
+        try:
+            task_candidates = search_nkod_datasets(
+                task, base_summary_md, limit=MAX_NKOD_CANDIDATES_PER_TOPIC
+            )
+        except Exception as exc:
+            log.warning(
+                "Pass4b | nkod candidate search failed | claim=%s | %s",
+                task.get("claim_id", "?"),
+                exc,
+            )
+            continue
         for candidate in task_candidates:
             pair = (candidate.get("claim_id", ""), candidate.get("dataset_iri", ""))
             if pair in seen_pairs:
