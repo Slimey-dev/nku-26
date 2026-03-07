@@ -8,7 +8,7 @@ export default defineConfig({
     port: 5173,
     allowedHosts: true,
     proxy: {
-      "/v1": "http://api:8080",
+      "/v1": process.env.API_URL || "http://127.0.0.1:8080",
     },
   },
 });
