@@ -18,7 +18,8 @@ const (
 	EnrichWorkflowIDKey = "enrich-summary-"
 
 	FetchSummaryForEnrichActivityName = "fetch-summary-for-enrich-activity"
-	RunEnricherActivityName           = "run-enricher-activity"
+	RunWebEnricherActivityName        = "run-web-enricher-activity"
+	RunNkodEnricherActivityName       = "run-nkod-enricher-activity"
 	PersistEnrichResultsActivityName  = "persist-enrich-results-activity"
 )
 
@@ -38,19 +39,31 @@ type FetchSummaryResult struct {
 	TermNumber      int32  `json:"term_number"`
 }
 
-// RunEnricherInput is the input for the enrichment Docker job.
-type RunEnricherInput struct {
-	SummaryMarkdown       string `json:"summary_markdown"`
-	RunID                 string `json:"run_id"`
-	WorkspacePath         string `json:"workspace_path"`
-	WebEnrichmentEnabled  bool   `json:"web_enrichment_enabled"`
-	NkodEnrichmentEnabled bool   `json:"nkod_enrichment_enabled"`
+// RunWebEnricherInput is the input for the web enrichment Docker job.
+type RunWebEnricherInput struct {
+	SummaryMarkdown string `json:"summary_markdown"`
+	RunID           string `json:"run_id"`
 }
 
-// RunEnricherOutput is the output of the enricher.
-type RunEnricherOutput struct {
+// RunWebEnricherOutput is the output of the web enricher.
+type RunWebEnricherOutput struct {
 	SummaryFile    string `json:"summary_file"`
 	WebSourcesFile string `json:"web_sources_file"`
+	// EnrichedMarkdown is passed in-memory to the next stage.
+	EnrichedMarkdown string `json:"enriched_markdown"`
+}
+
+// RunNkodEnricherInput is the input for the NKOD enrichment Docker job.
+type RunNkodEnricherInput struct {
+	SummaryMarkdown string `json:"summary_markdown"`
+	RunID           string `json:"run_id"`
+	WorkspacePath   string `json:"workspace_path"`
+}
+
+// RunNkodEnricherOutput is the output of the NKOD enricher.
+type RunNkodEnricherOutput struct {
+	SummaryFile     string `json:"summary_file"`
+	NkodSourcesFile string `json:"nkod_sources_file"`
 }
 
 // PersistEnrichInput is the input for persisting enrichment results.
@@ -61,9 +74,11 @@ type PersistEnrichInput struct {
 	RunID          string `json:"run_id"`
 }
 
-// EnrichSummaryWorkflow runs web-search enrichment on an existing summary.
+// EnrichSummaryWorkflow runs enrichment on an existing summary.
+// Steps are conditional based on input flags:
 // 1. FetchSummaryForEnrich — read summary from DB
-// 2. RunEnricher — run enrichment Docker container
+// 2a. RunWebEnricher — run web enrichment (if enabled)
+// 2b. RunNkodEnricher — run NKOD enrichment (if enabled)
 // 3. PersistEnrichResults — store enriched summary as new version
 func EnrichSummaryWorkflow(ctx workflow.Context, input EnrichWorkflowInput) error {
 	// Stage 1: Fetch summary from DB
@@ -79,7 +94,6 @@ func EnrichSummaryWorkflow(ctx workflow.Context, input EnrichWorkflowInput) erro
 		return fmt.Errorf("fetch summary: %w", err)
 	}
 
-	// Stage 2: Run enricher
 	enrichAO := workflow.ActivityOptions{
 		StartToCloseTimeout: 30 * time.Minute,
 		HeartbeatTimeout:    5 * time.Minute,
@@ -87,16 +101,38 @@ func EnrichSummaryWorkflow(ctx workflow.Context, input EnrichWorkflowInput) erro
 	}
 	enrichCtx := workflow.WithActivityOptions(ctx, enrichAO)
 
-	var enrichOut RunEnricherOutput
-	err = workflow.ExecuteActivity(enrichCtx, RunEnricherActivityName, RunEnricherInput{
-		SummaryMarkdown:       fetchResult.SummaryMarkdown,
-		RunID:                 input.RunID,
-		WorkspacePath:         fetchResult.WorkspacePath,
-		WebEnrichmentEnabled:  input.WebEnrichmentEnabled,
-		NkodEnrichmentEnabled: input.NkodEnrichmentEnabled,
-	}).Get(ctx, &enrichOut)
-	if err != nil {
-		return fmt.Errorf("run enricher: %w", err)
+	// Track the latest summary file and web sources for persist
+	var summaryFile string
+	var webSourcesFile string
+
+	// Stage 2a: Web enrichment (optional)
+	currentMarkdown := fetchResult.SummaryMarkdown
+	if input.WebEnrichmentEnabled {
+		var webOut RunWebEnricherOutput
+		err = workflow.ExecuteActivity(enrichCtx, RunWebEnricherActivityName, RunWebEnricherInput{
+			SummaryMarkdown: fetchResult.SummaryMarkdown,
+			RunID:           input.RunID,
+		}).Get(ctx, &webOut)
+		if err != nil {
+			return fmt.Errorf("run web enricher: %w", err)
+		}
+		summaryFile = webOut.SummaryFile
+		webSourcesFile = webOut.WebSourcesFile
+		currentMarkdown = webOut.EnrichedMarkdown
+	}
+
+	// Stage 2b: NKOD enrichment (optional)
+	if input.NkodEnrichmentEnabled {
+		var nkodOut RunNkodEnricherOutput
+		err = workflow.ExecuteActivity(enrichCtx, RunNkodEnricherActivityName, RunNkodEnricherInput{
+			SummaryMarkdown: currentMarkdown,
+			RunID:           input.RunID,
+			WorkspacePath:   fetchResult.WorkspacePath,
+		}).Get(ctx, &nkodOut)
+		if err != nil {
+			return fmt.Errorf("run nkod enricher: %w", err)
+		}
+		summaryFile = nkodOut.SummaryFile
 	}
 
 	// Stage 3: Persist enriched results
@@ -107,8 +143,8 @@ func EnrichSummaryWorkflow(ctx workflow.Context, input EnrichWorkflowInput) erro
 	persistCtx := workflow.WithActivityOptions(ctx, persistAO)
 
 	err = workflow.ExecuteActivity(persistCtx, PersistEnrichResultsActivityName, PersistEnrichInput{
-		SummaryFile:    enrichOut.SummaryFile,
-		WebSourcesFile: enrichOut.WebSourcesFile,
+		SummaryFile:    summaryFile,
+		WebSourcesFile: webSourcesFile,
 		SessionID:      fetchResult.SessionID,
 		RunID:          input.RunID,
 	}).Get(ctx, nil)
@@ -153,40 +189,77 @@ func (a *SummaryActivities) FetchSummaryForEnrich(ctx context.Context, input Enr
 	}, nil
 }
 
-func (a *SummaryActivities) RunEnricher(ctx context.Context, input RunEnricherInput) (*RunEnricherOutput, error) {
+func (a *SummaryActivities) RunWebEnricher(ctx context.Context, input RunWebEnricherInput) (*RunWebEnricherOutput, error) {
 	_ = a.Queries.UpdateSummaryRunStage(ctx, dbsqlc.UpdateSummaryRunStageParams{
 		ID:           input.RunID,
-		CurrentStage: ptrStr("enrich"),
+		CurrentStage: ptrStr("web_enrich"),
 	})
 
-	jobID := fmt.Sprintf("enrich-%s", input.RunID)
+	jobID := fmt.Sprintf("web-enrich-%s", input.RunID)
 
 	result, err := a.SummarizerRunner.RunWithInput(ctx, jobID, map[string]any{
-		"job_type":                "enrich_summary",
-		"summary_markdown":        input.SummaryMarkdown,
-		"workspace":               input.WorkspacePath,
-		"web_enrichment_enabled":  input.WebEnrichmentEnabled,
-		"nkod_enrichment_enabled": input.NkodEnrichmentEnabled,
-	}, func() { activity.RecordHeartbeat(ctx, "enriching") })
+		"job_type":         "web_enrich",
+		"summary_markdown": input.SummaryMarkdown,
+	}, func() { activity.RecordHeartbeat(ctx, "web-enriching") })
 	if err != nil {
-		return nil, fmt.Errorf("run enricher: %w", err)
+		return nil, fmt.Errorf("run web enricher: %w", err)
 	}
 	if result.Status != "completed" {
-		return nil, fmt.Errorf("enricher failed: %s", result.Error)
+		return nil, fmt.Errorf("web enricher failed: %s", result.Error)
 	}
 
 	summaryFile := filepath.Join(result.OutDir, "summary.md")
 	webSourcesFile := filepath.Join(result.OutDir, "web_sources.json")
 
-	// web_sources.json is optional
+	// Read enriched markdown to pass to next stage
+	enrichedMD, err := os.ReadFile(summaryFile)
+	if err != nil {
+		return nil, fmt.Errorf("read enriched summary: %w", err)
+	}
+
 	var webSrc string
 	if _, err := os.Stat(webSourcesFile); err == nil {
 		webSrc = webSourcesFile
 	}
 
-	return &RunEnricherOutput{
-		SummaryFile:    summaryFile,
-		WebSourcesFile: webSrc,
+	return &RunWebEnricherOutput{
+		SummaryFile:      summaryFile,
+		WebSourcesFile:   webSrc,
+		EnrichedMarkdown: string(enrichedMD),
+	}, nil
+}
+
+func (a *SummaryActivities) RunNkodEnricher(ctx context.Context, input RunNkodEnricherInput) (*RunNkodEnricherOutput, error) {
+	_ = a.Queries.UpdateSummaryRunStage(ctx, dbsqlc.UpdateSummaryRunStageParams{
+		ID:           input.RunID,
+		CurrentStage: ptrStr("nkod_enrich"),
+	})
+
+	jobID := fmt.Sprintf("nkod-enrich-%s", input.RunID)
+
+	result, err := a.SummarizerRunner.RunWithInput(ctx, jobID, map[string]any{
+		"job_type":         "nkod_enrich",
+		"summary_markdown": input.SummaryMarkdown,
+		"workspace":        input.WorkspacePath,
+	}, func() { activity.RecordHeartbeat(ctx, "nkod-enriching") })
+	if err != nil {
+		return nil, fmt.Errorf("run nkod enricher: %w", err)
+	}
+	if result.Status != "completed" {
+		return nil, fmt.Errorf("nkod enricher failed: %s", result.Error)
+	}
+
+	summaryFile := filepath.Join(result.OutDir, "summary.md")
+	nkodSourcesFile := filepath.Join(result.OutDir, "nkod_sources.json")
+
+	var nkodSrc string
+	if _, err := os.Stat(nkodSourcesFile); err == nil {
+		nkodSrc = nkodSourcesFile
+	}
+
+	return &RunNkodEnricherOutput{
+		SummaryFile:     summaryFile,
+		NkodSourcesFile: nkodSrc,
 	}, nil
 }
 

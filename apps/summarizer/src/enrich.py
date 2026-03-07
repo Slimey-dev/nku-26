@@ -17,7 +17,7 @@ from agent import SYNTHESIS_MODEL, EXTRACTION_MODEL
 from dataset_fetch import choose_distribution, download_distribution
 from dataset_prepare import prepare_artifact_for_claim
 from dataset_search import search_prepared_records
-from nkod import search_nkod_datasets
+from nkod import run_sparql_query, simplify_bindings, fetch_dataset_distributions
 
 log = logging.getLogger("summarizer")
 
@@ -397,75 +397,88 @@ PRAVIDLA:
 - Vrať CELÝ souhrn s vloženými <details> bloky.
 """
 
-NKOD_TOPICS_PROMPT = """\
-Jsi analytik jednání Poslanecké sněmovny ČR. Dostaneš základní souhrn schůze bez webového obohacení.
+NKOD_SEARCH_PROMPT = """\
+Jsi analytik jednání Poslanecké sněmovny ČR. Dostaneš souhrn jednání schůze.
 
-Tvým úkolem je vytipovat tvrzení, která dávají smysl ověřovat nebo doplnit pomocí oficiálních otevřených dat z NKOD.
+Tvým úkolem je najít v Národním katalogu otevřených dat (NKOD) datové sady, \
+které poskytnou oficiální datový kontext k diskutovaným tématům. \
+Nehledáš "důkazy" — hledáš statistiky, registry a číselníky, které doplní \
+kontext k tvrzením poslanců.
 
-Pro každé téma vyplň:
-- claim_id: krátký stabilní identifikátor (např. c1, c2, c3)
-- section: název sekce souhrnu
-- claim: konkrétní tvrzení nebo fakt
-- search_query: stručný vyhledávací dotaz v češtině pro hledání datasetů
-- keywords: 2 až 6 krátkých českých klíčových slov
+Preferuj datasety, které:
+- Obsahují číselná data (rozpočty, statistiky, přehledy)
+- Jsou ve formátu CSV/TSV (lépe zpracovatelné než velké JSON/XML soubory)
+- Mají rozumnou velikost (ne stovky MB)
+- Jsou z relevantních institucí (ČSÚ, MF ČR, MPSV, SZIF, ČNB…)
 
-PRAVIDLA:
-- Zaměř se na měřitelné nebo oficiálně evidovatelné věci: částky, počty, hlasování, dotační programy, statistiky, registry, data ministerstev.
-- Vynech procedurální poznámky a čistě hodnotící politická tvrzení.
-- Vytipuj nejvýše 8 témat.
-- Výsledky odevzdej pomocí nástroje submit_nkod_topics.
-"""
+Máš k dispozici SPARQL endpoint: https://data.gov.cz/sparql
+Katalog používá slovník DCAT/DCT. Hlavní třídy a vlastnosti:
+- dcat:Dataset — datová sada
+- dct:title — název (typicky @cs)
+- dct:description — popis
+- dcat:keyword — klíčová slova
+- dct:publisher / foaf:name — vydavatel
 
-NKOD_SELECTION_PROMPT = """\
-Jsi editor, který vybírá relevantní datové sady z NKOD podle metadat.
+Prefixy:
+PREFIX dcat: <http://www.w3.org/ns/dcat#>
+PREFIX dct: <http://purl.org/dc/terms/>
+PREFIX foaf: <http://xmlns.com/foaf/0.1/>
 
-Dostaneš:
-- základní souhrn schůze
-- seznam vytipovaných tvrzení
-- kandidátní datové sady z NKOD
+PRAVIDLA PRO SPARQL:
+- Piš JEDNODUCHÉ dotazy — hledej jen datasety (title, description, keywords). \
+  NIKDY nepřipojuj distribuce (dcat:distribution) — ty se stáhnou automaticky.
+- Pro textové hledání používej CONTAINS(LCASE(STR(?title)), "hledaný výraz").
+- LIMIT výsledky na max 20.
+- Používej vždy FILTER pro jazyk: FILTER(LANG(?title) = "" || LANGMATCHES(LANG(?title), "cs"))
+- Netlač příliš mnoho podmínek do jednoho dotazu — raději udělej víc jednodušších dotazů.
+- SPARQL SELECT musí vždy obsahovat ?dataset — to je plná IRI datové sady, kterou potom \
+  použiješ jako dataset_iri při odevzdání výběru.
 
-Vyber mezi 4 a 8 datovými sadami pro celý běh, pokud je to možné. Pokud jich je použitelných méně, vrať méně.
+POSTUP:
+1. Přečti souhrn a identifikuj témata: rozpočet, sociální politika, zdravotnictví, \
+   doprava, dotace, legislativa, kriminalita apod.
+2. Pro každé téma vyhledej datasety pomocí search_nkod — piš stručné SPARQL dotazy. \
+   Používej krátká klíčová slova — "rozpočet", "výdaje", "zaměstnanost", "statistika" apod.
+3. Prohlédni výsledky a vyber 4–8 nejrelevantnějších datasetů.
+4. MUSÍŠ skončit voláním submit_nkod_selections — i pokud najdeš jen málo datasetů. \
+   Jako dataset_iri použij přesnou hodnotu pole "dataset" z SPARQL výsledku. \
+   Bez finálního odevzdání se výsledky hledání ztratí.
 
-Pro každou vybranou datovou sadu vyplň:
-- claim_id
-- dataset_iri
-- selected_distribution_iri
-- selection_reason
-- expected_locator_type
-- expected_fields
-
-PRAVIDLA:
-- Posuzuj pouze metadata datových sad, neodvozuj z nich pravdivost tvrzení.
-- Použij základní souhrn, ne webově obohacený souhrn.
-- Preferuj strojově čitelné a přímo stahovatelné distribuce.
-- Nevybírej zjevné duplicity.
-- Výsledky odevzdej pomocí nástroje submit_nkod_selection.
+DŮLEŽITÉ: VŽDY zakonči konverzaci voláním submit_nkod_selections.
 """
 
 NKOD_EXTRACTION_PROMPT = """\
-Jsi datový analytik. Dostaneš metadata a počáteční výřez jedné datové sady a konkrétní tvrzení.
+Jsi datový analytik. Dostaneš metadata a počáteční výřez jedné datové sady a konkrétní tvrzení z parlamentního jednání.
 
-Tvým úkolem je vytěžit pouze to, co jde přímo doložit z dodaných záznamů nebo z výsledků nástroje `search_dataset`.
+Tvým úkolem je najít v datech relevantní kontext k tvrzení. Nemusí jít o přímý důkaz — \
+stačí oficiální data, která poskytují užitečné pozadí k diskutovanému tématu.
+
+Příklady užitečného kontextu:
+- Tvrzení o dotacích → celkové objemy dotací v dané oblasti, počet příjemců
+- Tvrzení o rozpočtu → historické údaje o příjmech/výdajích v dané kapitole
+- Tvrzení o kriminalitě → statistiky trestných činů v relevantní kategorii
+- Tvrzení o zaměstnanosti → data o nezaměstnanosti, aktivní politice zaměstnanosti
 
 Vrať JSON objekt s poli:
 - claim_id
 - section
 - claim
-- evidence_text
-- supports_claim
-- confidence
+- evidence_text (stručné shrnutí relevantních dat, max 2–3 věty)
+- context_type: "direct" | "contextual" | "statistical"
+- supports_claim (true/false/null — null pokud data přímo nepotvrzují ani nevyvrací)
+- confidence (0.0–1.0)
 - dataset_iri
 - dataset_title
 - distribution_url
-- item_id
+- item_id (identifikátor nejrelevantnějšího záznamu)
 - locator
 
 PRAVIDLA:
-- Nehádej, používej pouze dodané záznamy.
+- Nehádej konkrétní hodnoty — piš pouze to, co je v datech.
 - Pokud relevantní řádek nebo záznam není v počátečním výřezu zjevný, použij nástroj `search_dataset`.
-- Hledej zejména podle čísel, identifikátorů, názvů polí a klíčových slov z tvrzení.
-- Každé tvrzení musí mít konkrétní locator.
-- Pokud výřez neobsahuje dost důkazů, vrať prázdný evidence_text a supports_claim = false.
+- Hledej podle klíčových slov, čísel, názvů polí a kategorií z tvrzení.
+- I agregátní statistiky (celkové částky, počty) jsou užitečný kontext.
+- Pokud data nemají žádnou souvislost s tvrzením, vrať prázdný evidence_text.
 - Piš česky.
 """
 
@@ -785,20 +798,45 @@ def run_enrichment(client, summary_md: str) -> tuple[str, list[dict]]:
     return enriched_md, all_sources
 
 
-MIN_NKOD_DATASETS = 4
 MAX_NKOD_DATASETS = 8
-MAX_NKOD_CANDIDATES_PER_TOPIC = 8
 MAX_NKOD_TOOL_USES = 4
 
 
-def identify_nkod_topics(client, base_summary_md: str) -> list[dict]:
-    topic_tool = {
-        "name": "submit_nkod_topics",
-        "description": "Submit topics suitable for NKOD dataset lookup.",
+def search_and_select_nkod_datasets(client, base_summary_md: str) -> list[dict]:
+    """Sonnet searches NKOD via SPARQL tool-use and selects relevant datasets."""
+
+    search_tool = {
+        "name": "search_nkod",
+        "description": (
+            "Execute a SPARQL query against the NKOD endpoint (data.gov.cz/sparql). "
+            "Returns simplified results as a list of dicts. Each result has a 'dataset' "
+            "field containing the full dataset IRI — use this value as dataset_iri when "
+            "submitting selections. Write simple queries — search only datasets "
+            "(title, description, keywords), do NOT join distributions."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "topics": {
+                "sparql_query": {
+                    "type": "string",
+                    "description": "A SPARQL SELECT query to run against the NKOD endpoint.",
+                }
+            },
+            "required": ["sparql_query"],
+        },
+    }
+
+    selection_tool = {
+        "name": "submit_nkod_selections",
+        "description": (
+            "Submit the selected NKOD datasets. Each dataset will be downloaded and "
+            "searched for evidence. Use the full dataset IRI from the 'dataset' field "
+            "of search results as dataset_iri. MUST be called to finish the task."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "selections": {
                     "type": "array",
                     "items": {
                         "type": "object",
@@ -811,103 +849,18 @@ def identify_nkod_topics(client, base_summary_md: str) -> list[dict]:
                                 "type": "array",
                                 "items": {"type": "string"},
                             },
-                        },
-                        "required": [
-                            "claim_id",
-                            "section",
-                            "claim",
-                            "search_query",
-                            "keywords",
-                        ],
-                    },
-                }
-            },
-            "required": ["topics"],
-        },
-    }
-
-    response = client.messages.create(
-        model=SYNTHESIS_MODEL,
-        max_tokens=2048,
-        system=NKOD_TOPICS_PROMPT,
-        tools=[topic_tool],
-        tool_choice={"type": "tool", "name": "submit_nkod_topics"},
-        messages=[{"role": "user", "content": base_summary_md}],
-    )
-
-    for block in response.content:
-        if block.type == "tool_use" and block.name == "submit_nkod_topics":
-            topics = block.input.get("topics", [])
-            if isinstance(topics, list):
-                return topics[:MAX_NKOD_DATASETS]
-    return []
-
-
-def collect_nkod_candidates(
-    base_summary_md: str, claim_tasks: list[dict]
-) -> list[dict]:
-    candidates: list[dict] = []
-    seen_pairs: set[tuple[str, str]] = set()
-    for task in claim_tasks:
-        try:
-            task_candidates = search_nkod_datasets(
-                task, base_summary_md, limit=MAX_NKOD_CANDIDATES_PER_TOPIC
-            )
-        except Exception as exc:
-            log.warning(
-                "Pass4b | nkod candidate search failed | claim=%s | %s",
-                task.get("claim_id", "?"),
-                exc,
-            )
-            continue
-        for candidate in task_candidates:
-            pair = (candidate.get("claim_id", ""), candidate.get("dataset_iri", ""))
-            if pair in seen_pairs:
-                continue
-            seen_pairs.add(pair)
-            candidate["section"] = task.get("section", "")
-            candidate["claim"] = task.get("claim", "")
-            candidate["search_query"] = task.get("search_query", "")
-            candidate["keywords"] = task.get("keywords", [])
-            candidates.append(candidate)
-    candidates.sort(key=lambda item: item.get("score", 0.0), reverse=True)
-    return candidates
-
-
-def select_nkod_datasets(
-    client, base_summary_md: str, claim_tasks: list[dict], candidates: list[dict]
-) -> list[dict]:
-    if not candidates:
-        return []
-
-    selection_tool = {
-        "name": "submit_nkod_selection",
-        "description": "Submit the selected NKOD datasets.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "selections": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "claim_id": {"type": "string"},
-                            "dataset_iri": {"type": "string"},
-                            "selected_distribution_iri": {"type": "string"},
-                            "selection_reason": {"type": "string"},
-                            "expected_locator_type": {"type": "string"},
-                            "expected_fields": {
-                                "type": "array",
-                                "items": {"type": "string"},
+                            "dataset_iri": {
+                                "type": "string",
+                                "description": "Full IRI of the dataset — copy the 'dataset' field from search results.",
                             },
+                            "dataset_title": {"type": "string"},
+                            "selection_reason": {"type": "string"},
                         },
                         "required": [
                             "claim_id",
                             "dataset_iri",
-                            "selected_distribution_iri",
+                            "dataset_title",
                             "selection_reason",
-                            "expected_locator_type",
-                            "expected_fields",
                         ],
                     },
                 }
@@ -916,120 +869,103 @@ def select_nkod_datasets(
         },
     }
 
-    topics_text = json.dumps(claim_tasks, ensure_ascii=False, indent=2)
-    candidates_text = json.dumps(candidates, ensure_ascii=False, indent=2)
-    user_msg = (
-        f"## Základní souhrn\n\n{base_summary_md}\n\n"
-        f"## NKOD témata\n\n```json\n{topics_text}\n```\n\n"
-        f"## Kandidátní datasety\n\n```json\n{candidates_text}\n```"
-    )
+    tools = [search_tool, selection_tool]
+    messages: list[dict] = [{"role": "user", "content": base_summary_md}]
+    max_search_turns = 10
 
-    response = client.messages.create(
-        model=SYNTHESIS_MODEL,
-        max_tokens=4096,
-        system=NKOD_SELECTION_PROMPT,
-        tools=[selection_tool],
-        tool_choice={"type": "tool", "name": "submit_nkod_selection"},
-        messages=[{"role": "user", "content": user_msg}],
-    )
+    t0 = time.monotonic()
+    log.info("Pass4a | nkod search+select | starting agentic SPARQL loop")
 
-    raw_selections: list[dict] = []
-    for block in response.content:
-        if block.type == "tool_use" and block.name == "submit_nkod_selection":
-            raw_selections = block.input.get("selections", [])
-            break
+    for turn in range(max_search_turns):
+        extra_kwargs: dict = {}
+        if turn == max_search_turns - 1:
+            # Force Sonnet to submit on the last turn
+            extra_kwargs["tool_choice"] = {"type": "tool", "name": "submit_nkod_selections"}
+            log.info("Pass4a | forcing submit_nkod_selections on last turn %d", turn + 1)
 
-    candidate_map = {
-        candidate.get("dataset_iri", ""): candidate for candidate in candidates
-    }
-    claim_map = {task.get("claim_id", ""): task for task in claim_tasks}
-    final: list[dict] = []
-    seen_datasets: set[str] = set()
-
-    for item in raw_selections:
-        dataset_iri = item.get("dataset_iri", "")
-        claim_id = item.get("claim_id", "")
-        if not dataset_iri or dataset_iri in seen_datasets:
-            continue
-        candidate = candidate_map.get(dataset_iri)
-        if not candidate:
-            continue
-        claim_task = claim_map.get(claim_id, {})
-        distribution_iri = item.get("selected_distribution_iri", "")
-        selected_distribution = None
-        for distribution in candidate.get("distributions", []):
-            if distribution.get("distribution_iri") == distribution_iri:
-                selected_distribution = distribution
-                break
-        if selected_distribution is None:
-            selected_distribution = choose_distribution(candidate)
-        if selected_distribution is None:
-            continue
-
-        seen_datasets.add(dataset_iri)
-        final.append(
-            {
-                **item,
-                "section": claim_task.get("section", candidate.get("section", "")),
-                "claim": claim_task.get("claim", candidate.get("claim", "")),
-                "search_query": claim_task.get(
-                    "search_query", candidate.get("search_query", "")
-                ),
-                "keywords": claim_task.get("keywords", candidate.get("keywords", [])),
-                "dataset_title": candidate.get("title", ""),
-                "publisher": candidate.get("publisher", ""),
-                "landing_page": candidate.get("landing_page", ""),
-                "distribution": {
-                    **selected_distribution,
-                    "dataset_iri": dataset_iri,
-                    "dataset_title": candidate.get("title", ""),
-                    "publisher": candidate.get("publisher", ""),
-                    "landing_page": candidate.get("landing_page", ""),
-                },
-            }
+        response = client.messages.create(
+            model=SYNTHESIS_MODEL,
+            max_tokens=4096,
+            system=NKOD_SEARCH_PROMPT,
+            tools=tools,
+            messages=messages,
+            **extra_kwargs,
         )
-        if len(final) >= MAX_NKOD_DATASETS:
-            break
 
-    if len(final) < MIN_NKOD_DATASETS:
-        for candidate in candidates:
-            dataset_iri = candidate.get("dataset_iri", "")
-            if not dataset_iri or dataset_iri in seen_datasets:
-                continue
-            distribution = choose_distribution(candidate)
-            if distribution is None:
-                continue
-            seen_datasets.add(dataset_iri)
-            final.append(
-                {
-                    "claim_id": candidate.get("claim_id", ""),
-                    "dataset_iri": dataset_iri,
-                    "selected_distribution_iri": distribution.get(
-                        "distribution_iri", ""
-                    ),
-                    "selection_reason": "Doplněno automaticky jako další relevantní kandidát.",
-                    "expected_locator_type": "record",
-                    "expected_fields": [],
-                    "section": candidate.get("section", ""),
-                    "claim": candidate.get("claim", ""),
-                    "search_query": candidate.get("search_query", ""),
-                    "keywords": candidate.get("keywords", []),
-                    "dataset_title": candidate.get("title", ""),
-                    "publisher": candidate.get("publisher", ""),
-                    "landing_page": candidate.get("landing_page", ""),
-                    "distribution": {
-                        **distribution,
-                        "dataset_iri": dataset_iri,
-                        "dataset_title": candidate.get("title", ""),
-                        "publisher": candidate.get("publisher", ""),
-                        "landing_page": candidate.get("landing_page", ""),
-                    },
-                }
+        # Log any text blocks
+        for block in response.content:
+            if block.type == "text" and block.text.strip():
+                log.info("Pass4a | model text | turn=%d | %s", turn + 1, block.text[:200])
+
+        # Check if we got the final selection
+        for block in response.content:
+            if block.type == "tool_use" and block.name == "submit_nkod_selections":
+                selections = block.input.get("selections", [])
+                log.info(
+                    "Pass4a | search+select DONE | turns=%d | selections=%d | %.1fs",
+                    turn + 1,
+                    len(selections),
+                    time.monotonic() - t0,
+                )
+                for i, sel in enumerate(selections):
+                    log.info(
+                        "Pass4a |   sel %d: iri=%s title=%s",
+                        i + 1,
+                        sel.get("dataset_iri", "?")[:100],
+                        sel.get("dataset_title", "?")[:80],
+                    )
+                return selections[:MAX_NKOD_DATASETS]
+
+        tool_uses = [b for b in response.content if b.type == "tool_use"]
+        if not tool_uses:
+            log.warning(
+                "Pass4a | model stopped without tools | turn=%d | stop=%s",
+                turn + 1, response.stop_reason,
             )
-            if len(final) >= MIN_NKOD_DATASETS:
-                break
+            # Nudge model to submit
+            messages.append({"role": "assistant", "content": response.content})
+            messages.append({
+                "role": "user",
+                "content": "Odevzdej výběr pomocí submit_nkod_selections. Pokud nemáš žádné datasety, odevzdej prázdný seznam.",
+            })
+            continue
 
-    return final[:MAX_NKOD_DATASETS]
+        messages.append({"role": "assistant", "content": response.content})
+
+        tool_results: list[dict] = []
+        for tool_use in tool_uses:
+            if tool_use.name == "search_nkod":
+                sparql = tool_use.input.get("sparql_query", "")
+                log.info("Pass4a | sparql | turn=%d | %s", turn + 1, sparql[:500])
+                try:
+                    raw = run_sparql_query(sparql)
+                    bindings = raw.get("results", {}).get("bindings", [])
+                    simplified = simplify_bindings(bindings)
+                    result_text = json.dumps(simplified[:20], ensure_ascii=False, indent=2)
+                    if len(simplified) > 20:
+                        result_text += f"\n... ({len(simplified)} total results, showing first 20)"
+                    log.info("Pass4a | sparql results=%d | turn=%d", len(simplified), turn + 1)
+                except Exception as exc:
+                    result_text = json.dumps({"error": str(exc)}, ensure_ascii=False)
+                    log.warning("Pass4a | sparql FAILED | turn=%d | %s", turn + 1, exc)
+
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": tool_use.id,
+                    "content": result_text,
+                })
+            else:
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": tool_use.id,
+                    "content": "Unknown tool",
+                    "is_error": True,
+                })
+
+        messages.append({"role": "user", "content": tool_results})
+
+    log.warning("Pass4a | exhausted %d turns without selections", max_search_turns)
+    return []
 
 
 def _slim_prepared_context(prepared: dict) -> dict:
@@ -1086,20 +1022,38 @@ def _nkod_search_tool() -> dict:
 def _extract_nkod_evidence_from_prepared(client, prepared: dict) -> dict | None:
     tool = _nkod_search_tool()
     context = _slim_prepared_context(prepared)
+    context_json = json.dumps(context, ensure_ascii=False, indent=2)
     messages: list[dict[str, object]] = [
         {
             "role": "user",
-            "content": json.dumps(context, ensure_ascii=False, indent=2),
+            "content": context_json,
         }
     ]
 
-    for _ in range(MAX_NKOD_TOOL_USES + 1):
+    ds_label = prepared.get("dataset_title", "?")[:50]
+    log.info(
+        "Pass4e | haiku INPUT | %s | claim=%s | records=%d | preview_rows=%d | fields=%s",
+        ds_label,
+        context.get("claim", "?")[:80],
+        context.get("record_count", 0),
+        len(context.get("preview", [])),
+        context.get("fields_hint", []),
+    )
+    log.info("Pass4e | haiku CONTEXT (first 1500 chars) | %s | %s", ds_label, context_json[:1500])
+
+    for turn in range(MAX_NKOD_TOOL_USES + 1):
         response = client.messages.create(
             model=EXTRACTION_MODEL,
-            max_tokens=1400,
+            max_tokens=2000,
             system=NKOD_EXTRACTION_PROMPT,
             tools=[tool],
             messages=messages,
+        )
+
+        log.info(
+            "Pass4e | haiku RESPONSE turn=%d | %s | stop=%s | blocks=%d",
+            turn + 1, ds_label, response.stop_reason,
+            len(response.content),
         )
 
         tool_uses = [block for block in response.content if block.type == "tool_use"]
@@ -1107,19 +1061,30 @@ def _extract_nkod_evidence_from_prepared(client, prepared: dict) -> dict | None:
             text = "\n".join(
                 block.text for block in response.content if block.type == "text"
             ).strip()
+            log.info(
+                "Pass4e | haiku FINAL TEXT | %s | len=%d | text=%s",
+                ds_label, len(text), text[:2000],
+            )
             if not text:
                 return None
             try:
                 start = text.find("{")
                 end = text.rfind("}")
                 if start == -1 or end == -1 or end <= start:
+                    log.warning("Pass4e | haiku no JSON object in text | %s", ds_label)
                     return None
                 payload = json.loads(text[start : end + 1])
             except json.JSONDecodeError:
-                log.warning("Pass4e | nkod extraction returned non-JSON response")
+                log.warning("Pass4e | nkod extraction returned non-JSON response | %s", ds_label)
                 return None
 
-            if not payload.get("evidence_text", "").strip():
+            evidence = payload.get("evidence_text", "").strip()
+            log.info(
+                "Pass4e | haiku PARSED | %s | evidence_text=%s | supports=%s | confidence=%s",
+                ds_label, evidence[:200] if evidence else "(empty)",
+                payload.get("supports_claim"), payload.get("confidence"),
+            )
+            if not evidence:
                 return None
             return payload
 
@@ -1127,6 +1092,13 @@ def _extract_nkod_evidence_from_prepared(client, prepared: dict) -> dict | None:
 
         tool_results: list[dict[str, object]] = []
         for tool_use in tool_uses:
+            log.info(
+                "Pass4e | haiku TOOL CALL turn=%d | %s | query=%s | mode=%s | fields=%s",
+                turn + 1, ds_label,
+                tool_use.input.get("query", "?")[:100],
+                tool_use.input.get("mode", "contains"),
+                tool_use.input.get("field_names", []),
+            )
             try:
                 result = search_prepared_records(
                     prepared_path=tool_use.input.get(
@@ -1145,6 +1117,21 @@ def _extract_nkod_evidence_from_prepared(client, prepared: dict) -> dict | None:
                     "error": str(exc),
                 }
 
+            log.info(
+                "Pass4e | haiku TOOL RESULT turn=%d | %s | matches=%d | truncated=%s",
+                turn + 1, ds_label,
+                result.get("total_matches", 0),
+                result.get("truncated", False),
+            )
+            if result.get("matches"):
+                first = result["matches"][0]
+                log.info(
+                    "Pass4e | haiku TOP MATCH turn=%d | %s | score=%.1f | text=%s",
+                    turn + 1, ds_label,
+                    first.get("score", 0),
+                    first.get("matched_text", "")[:300],
+                )
+
             tool_results.append(
                 {
                     "type": "tool_result",
@@ -1155,35 +1142,60 @@ def _extract_nkod_evidence_from_prepared(client, prepared: dict) -> dict | None:
 
         messages.append({"role": "user", "content": tool_results})
 
-    log.warning("Pass4e | nkod extraction hit tool-use limit")
+    log.warning("Pass4e | nkod extraction hit tool-use limit | %s", ds_label)
     return None
 
 
 def collect_nkod_evidence(client, workspace: str, selections: list[dict]) -> list[dict]:
     evidence_items: list[dict] = []
-    for selection in selections:
+    for i, selection in enumerate(selections, 1):
+        ds_title = selection.get("dataset_title", "?")[:60]
+        ds_iri = selection.get("dataset_iri", "?")[:80]
         distribution = selection.get("distribution") or {}
+        dl_url = distribution.get("download_url") or distribution.get("access_url") or "no-url"
+        log.info(
+            "Pass4d | download %d/%d | %s | url=%s",
+            i, len(selections), ds_title, dl_url[:120],
+        )
+
         artifact = download_distribution(distribution, workspace)
         if artifact is None:
+            log.warning("Pass4d | download FAILED | %s | %s", ds_title, ds_iri)
             continue
+        log.info(
+            "Pass4d | downloaded OK | %s | path=%s",
+            ds_title, artifact.get("artifact_path", ""),
+        )
 
         try:
             prepared = prepare_artifact_for_claim(artifact, selection)
         except Exception as exc:
-            log.warning(
-                "Pass4d | failed to prepare artifact | dataset=%s | %s",
-                selection.get("dataset_iri", "?"),
-                exc,
-            )
+            log.warning("Pass4d | prepare FAILED | %s | %s", ds_title, exc)
             continue
 
         if prepared is None or not prepared.get("records"):
+            log.warning("Pass4d | no records after prepare | %s", ds_title)
             continue
+        log.info(
+            "Pass4d | prepared OK | %s | records=%d",
+            ds_title, len(prepared.get("records", [])),
+        )
 
+        log.info(
+            "Pass4e | Haiku extract | %s | claim=%s",
+            ds_title, selection.get("claim", "?")[:60],
+        )
         evidence = _extract_nkod_evidence_from_prepared(client, prepared)
         if evidence is None:
+            log.info("Pass4e | no evidence | %s", ds_title)
             continue
 
+        log.info(
+            "Pass4e | evidence OK | %s | supports=%s | confidence=%s",
+            ds_title,
+            evidence.get("supports_claim"),
+            evidence.get("confidence"),
+        )
         evidence_items.append(
             {
                 **evidence,
@@ -1195,6 +1207,10 @@ def collect_nkod_evidence(client, workspace: str, selections: list[dict]) -> lis
     for idx, item in enumerate(evidence_items, 1):
         item["ref_id"] = f"D{idx}"
 
+    log.info(
+        "Pass4e | collection done | %d evidence from %d selections",
+        len(evidence_items), len(selections),
+    )
     return evidence_items
 
 
@@ -1228,41 +1244,87 @@ def run_nkod_enrichment(
     os.makedirs(nkod_dir, exist_ok=True)
 
     try:
-        claim_tasks = identify_nkod_topics(client, base_summary_md)
-        _write_json_file(os.path.join(nkod_dir, "topics.json"), claim_tasks)
-        if not claim_tasks:
-            return web_enriched_md, []
-
-        candidates = collect_nkod_candidates(base_summary_md, claim_tasks)
-        _write_json_file(os.path.join(nkod_dir, "candidates.json"), candidates)
-        if not candidates:
-            return web_enriched_md, []
-
-        selections = select_nkod_datasets(
-            client, base_summary_md, claim_tasks, candidates
-        )
+        # Step 1: Sonnet searches NKOD and selects datasets
+        log.info("Pass4 | step1: Sonnet SPARQL search + selection")
+        selections = search_and_select_nkod_datasets(client, base_summary_md)
         _write_json_file(os.path.join(nkod_dir, "selections.json"), selections)
+        log.info("Pass4 | step1 done | %d selections", len(selections))
         if not selections:
+            log.info("Pass4 | no selections — skipping NKOD")
             return web_enriched_md, []
 
-        nkod_sources = collect_nkod_evidence(client, workspace, selections)
+        # Step 2: Fetch distributions for each selected dataset
+        log.info("Pass4 | step2: fetching distributions for %d datasets", len(selections))
+        for sel in selections:
+            dataset_iri = sel.get("dataset_iri", "")
+            if not dataset_iri:
+                log.warning("Pass4b | selection has EMPTY dataset_iri | title=%s", sel.get("dataset_title", "?"))
+                continue
+            log.info("Pass4b | fetch distributions | %s", dataset_iri[:120])
+            try:
+                distributions = fetch_dataset_distributions(dataset_iri)
+            except Exception as exc:
+                log.warning(
+                    "Pass4b | fetch distributions FAILED | %s | %s",
+                    dataset_iri[:80], exc,
+                )
+                distributions = []
+            log.info(
+                "Pass4b | got %d distributions | %s",
+                len(distributions), sel.get("dataset_title", "?")[:60],
+            )
+            for d in distributions:
+                dl = d.get("download_url") or d.get("access_url") or ""
+                log.info(
+                    "Pass4b |   dist: media=%s fmt=%s url=%s",
+                    d.get("media_type", "")[:40],
+                    d.get("format", "")[:40],
+                    dl[:80],
+                )
+            best = choose_distribution({"distributions": distributions})
+            if best:
+                dl = best.get("download_url") or best.get("access_url") or ""
+                log.info("Pass4b | PICKED distribution | url=%s", dl[:100])
+                sel["distribution"] = {
+                    **best,
+                    "dataset_iri": dataset_iri,
+                    "dataset_title": sel.get("dataset_title", ""),
+                    "publisher": sel.get("publisher", ""),
+                    "landing_page": sel.get("landing_page", ""),
+                }
+            else:
+                log.warning(
+                    "Pass4b | NO suitable distribution (all %d rejected) | %s",
+                    len(distributions), sel.get("dataset_title", "?")[:60],
+                )
+
+        downloadable = [s for s in selections if s.get("distribution")]
+        log.info(
+            "Pass4 | step2 done | %d/%d have downloadable distributions",
+            len(downloadable), len(selections),
+        )
+        if not downloadable:
+            log.info("Pass4 | no downloadable distributions — skipping")
+            return web_enriched_md, []
+
+        # Step 3: Download files, prepare, extract evidence with Haiku
+        log.info("Pass4 | step3: download + Haiku extraction for %d datasets", len(downloadable))
+        nkod_sources = collect_nkod_evidence(client, workspace, downloadable)
         _write_json_file(os.path.join(nkod_dir, "sources.json"), nkod_sources)
+        log.info("Pass4 | step3 done | %d evidence items", len(nkod_sources))
         if not nkod_sources:
+            log.info("Pass4 | no evidence — skipping injection")
             return web_enriched_md, []
 
+        # Step 4: Inject NKOD context into summary
+        log.info("Pass4 | step4: injecting %d evidence items", len(nkod_sources))
         final_md = inject_nkod_context(client, web_enriched_md, nkod_sources)
         elapsed = time.monotonic() - t_start
         log.info(
-            "Pass4 | NKOD enrichment complete | topics=%d | candidates=%d | selections=%d | sources=%d | %.0fs",
-            len(claim_tasks),
-            len(candidates),
-            len(selections),
-            len(nkod_sources),
-            elapsed,
+            "Pass4 | NKOD DONE | selections=%d | downloaded=%d | evidence=%d | %.0fs",
+            len(selections), len(downloadable), len(nkod_sources), elapsed,
         )
         return final_md, nkod_sources
     except Exception as exc:
-        log.warning(
-            "Pass4 | NKOD enrichment failed, falling back to web-only summary: %s", exc
-        )
+        log.warning("Pass4 | NKOD FAILED: %s", exc, exc_info=True)
         return web_enriched_md, []

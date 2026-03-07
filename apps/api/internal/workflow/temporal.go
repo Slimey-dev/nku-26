@@ -77,7 +77,8 @@ func NewWorkers(c client.Client, queries *dbsqlc.Queries, cfg config.Config) []w
 		sw.RegisterActivityWithOptions(summaryActs.PersistResults, activity.RegisterOptions{Name: PersistSummaryResultsActivityName})
 		sw.RegisterActivityWithOptions(summaryActs.MarkSummaryRunCompleted, activity.RegisterOptions{Name: MarkSummaryRunCompletedActivityName})
 		sw.RegisterActivityWithOptions(summaryActs.FetchSummaryForEnrich, activity.RegisterOptions{Name: FetchSummaryForEnrichActivityName})
-		sw.RegisterActivityWithOptions(summaryActs.RunEnricher, activity.RegisterOptions{Name: RunEnricherActivityName})
+		sw.RegisterActivityWithOptions(summaryActs.RunWebEnricher, activity.RegisterOptions{Name: RunWebEnricherActivityName})
+		sw.RegisterActivityWithOptions(summaryActs.RunNkodEnricher, activity.RegisterOptions{Name: RunNkodEnricherActivityName})
 		sw.RegisterActivityWithOptions(summaryActs.PersistEnrichResults, activity.RegisterOptions{Name: PersistEnrichResultsActivityName})
 		workers = append(workers, sw)
 	}

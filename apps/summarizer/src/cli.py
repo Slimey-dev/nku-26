@@ -52,37 +52,41 @@ def main() -> None:
                 output_dir / "nkod_sources.json", result.get("nkod_sources", [])
             )
             report["model"] = "haiku-4.5+sonnet-4.6+web+nkod-enriched"
-        elif job_type == "enrich_summary":
-            from enrich import run_enrichment, run_nkod_enrichment
+        elif job_type == "web_enrich":
+            from enrich import run_enrichment
             from agent import create_client
 
             summary_markdown = config.get("summary_markdown", "")
             if not summary_markdown:
-                raise ValueError("summary_markdown is required for enrich_summary")
+                raise ValueError("summary_markdown is required for web_enrich")
+            client = create_client()
+
+            enriched_md, web_sources = run_enrichment(client, summary_markdown)
+
+            (output_dir / "summary.md").write_text(enriched_md, encoding="utf-8")
+            _write_json(output_dir / "web_sources.json", web_sources)
+            report["model"] = "sonnet-4.6+haiku-4.5+web-enriched"
+
+        elif job_type == "nkod_enrich":
+            from enrich import run_nkod_enrichment
+            from agent import create_client
+
+            summary_markdown = config.get("summary_markdown", "")
+            if not summary_markdown:
+                raise ValueError("summary_markdown is required for nkod_enrich")
             client = create_client()
             workspace = config.get("workspace", "") or str(Path(args.input))
-            web_enabled = config.get("web_enrichment_enabled", True)
-            nkod_enabled = config.get("nkod_enrichment_enabled", True)
 
-            if web_enabled:
-                enriched_md, web_sources = run_enrichment(client, summary_markdown)
-            else:
-                enriched_md, web_sources = summary_markdown, []
-
-            if nkod_enabled:
-                final_md, nkod_sources = run_nkod_enrichment(
-                    client,
-                    base_summary_md=summary_markdown,
-                    web_enriched_md=enriched_md,
-                    workspace=workspace,
-                )
-            else:
-                final_md, nkod_sources = enriched_md, []
+            final_md, nkod_sources = run_nkod_enrichment(
+                client,
+                base_summary_md=summary_markdown,
+                web_enriched_md=summary_markdown,
+                workspace=workspace,
+            )
 
             (output_dir / "summary.md").write_text(final_md, encoding="utf-8")
-            _write_json(output_dir / "web_sources.json", web_sources)
             _write_json(output_dir / "nkod_sources.json", nkod_sources)
-            report["model"] = "sonnet-4.6+haiku-4.5+enriched"
+            report["model"] = "sonnet-4.6+haiku-4.5+nkod-enriched"
         else:
             report["status"] = "failed"
             report["error"] = f"Unknown job_type: {job_type}"
