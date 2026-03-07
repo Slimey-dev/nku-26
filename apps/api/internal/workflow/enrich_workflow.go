@@ -23,8 +23,10 @@ const (
 )
 
 type EnrichWorkflowInput struct {
-	SummaryID int64  `json:"summary_id"`
-	RunID     string `json:"run_id"`
+	SummaryID             int64  `json:"summary_id"`
+	RunID                 string `json:"run_id"`
+	WebEnrichmentEnabled  bool   `json:"web_enrichment_enabled"`
+	NkodEnrichmentEnabled bool   `json:"nkod_enrichment_enabled"`
 }
 
 // FetchSummaryResult is returned by FetchSummaryForEnrich.
@@ -38,8 +40,11 @@ type FetchSummaryResult struct {
 
 // RunEnricherInput is the input for the enrichment Docker job.
 type RunEnricherInput struct {
-	SummaryMarkdown string `json:"summary_markdown"`
-	RunID           string `json:"run_id"`
+	SummaryMarkdown       string `json:"summary_markdown"`
+	RunID                 string `json:"run_id"`
+	WorkspacePath         string `json:"workspace_path"`
+	WebEnrichmentEnabled  bool   `json:"web_enrichment_enabled"`
+	NkodEnrichmentEnabled bool   `json:"nkod_enrichment_enabled"`
 }
 
 // RunEnricherOutput is the output of the enricher.
@@ -84,8 +89,11 @@ func EnrichSummaryWorkflow(ctx workflow.Context, input EnrichWorkflowInput) erro
 
 	var enrichOut RunEnricherOutput
 	err = workflow.ExecuteActivity(enrichCtx, RunEnricherActivityName, RunEnricherInput{
-		SummaryMarkdown: fetchResult.SummaryMarkdown,
-		RunID:           input.RunID,
+		SummaryMarkdown:       fetchResult.SummaryMarkdown,
+		RunID:                 input.RunID,
+		WorkspacePath:         fetchResult.WorkspacePath,
+		WebEnrichmentEnabled:  input.WebEnrichmentEnabled,
+		NkodEnrichmentEnabled: input.NkodEnrichmentEnabled,
 	}).Get(ctx, &enrichOut)
 	if err != nil {
 		return fmt.Errorf("run enricher: %w", err)
@@ -154,8 +162,11 @@ func (a *SummaryActivities) RunEnricher(ctx context.Context, input RunEnricherIn
 	jobID := fmt.Sprintf("enrich-%s", input.RunID)
 
 	result, err := a.SummarizerRunner.RunWithInput(ctx, jobID, map[string]any{
-		"job_type":         "enrich_summary",
-		"summary_markdown": input.SummaryMarkdown,
+		"job_type":                "enrich_summary",
+		"summary_markdown":        input.SummaryMarkdown,
+		"workspace":               input.WorkspacePath,
+		"web_enrichment_enabled":  input.WebEnrichmentEnabled,
+		"nkod_enrichment_enabled": input.NkodEnrichmentEnabled,
 	}, func() { activity.RecordHeartbeat(ctx, "enriching") })
 	if err != nil {
 		return nil, fmt.Errorf("run enricher: %w", err)

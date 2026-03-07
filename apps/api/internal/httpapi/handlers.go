@@ -1292,6 +1292,11 @@ func (h *Handler) PostV1SummarizeSessionsSessionNumber(w http.ResponseWriter, r 
 		return
 	}
 
+	webEnrichmentEnabled := true
+	if req.WebEnrichmentEnabled != nil {
+		webEnrichmentEnabled = *req.WebEnrichmentEnabled
+	}
+
 	runID := time.Now().UTC().Format("20060102150405.000000000")
 
 	if err := h.queries.CreateSummaryRun(r.Context(), dbsqlc.CreateSummaryRunParams{
@@ -1309,10 +1314,11 @@ func (h *Handler) PostV1SummarizeSessionsSessionNumber(w http.ResponseWriter, r 
 		ID:        workflowID,
 		TaskQueue: wfinternal.SummaryTaskQueue,
 	}, wfinternal.SummaryWorkflow, wfinternal.SummaryWorkflowInput{
-		RunID:         runID,
-		TermNumber:    int(req.TermNumber),
-		SessionNumber: sessionNumber,
-		Mode:          string(req.Mode),
+		RunID:                runID,
+		TermNumber:           int(req.TermNumber),
+		SessionNumber:        sessionNumber,
+		Mode:                 string(req.Mode),
+		WebEnrichmentEnabled: webEnrichmentEnabled,
 	})
 	if err != nil {
 		_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{
@@ -1394,6 +1400,23 @@ func (h *Handler) GetV1SummarizeRunsSummaryRunId(w http.ResponseWriter, r *http.
 // --- Enrich Summary ---
 
 func (h *Handler) PostV1EnrichSummariesSummaryId(w http.ResponseWriter, r *http.Request, summaryId int64) {
+	var req gen.CreateEnrichSummaryRequest
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+	}
+
+	webEnrichmentEnabled := true
+	if req.WebEnrichmentEnabled != nil {
+		webEnrichmentEnabled = *req.WebEnrichmentEnabled
+	}
+	nkodEnrichmentEnabled := true
+	if req.NkodEnrichmentEnabled != nil {
+		nkodEnrichmentEnabled = *req.NkodEnrichmentEnabled
+	}
+
 	// Look up the existing summary
 	row, err := h.queries.GetSummaryByID(r.Context(), summaryId)
 	if err != nil {
@@ -1418,8 +1441,10 @@ func (h *Handler) PostV1EnrichSummariesSummaryId(w http.ResponseWriter, r *http.
 		ID:        workflowID,
 		TaskQueue: wfinternal.SummaryTaskQueue,
 	}, wfinternal.EnrichSummaryWorkflow, wfinternal.EnrichWorkflowInput{
-		SummaryID: summaryId,
-		RunID:     runID,
+		SummaryID:             summaryId,
+		RunID:                 runID,
+		WebEnrichmentEnabled:  webEnrichmentEnabled,
+		NkodEnrichmentEnabled: nkodEnrichmentEnabled,
 	})
 	if err != nil {
 		_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{

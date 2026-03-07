@@ -51,9 +51,18 @@ function clearActiveRun() {
   localStorage.removeItem(STORAGE_KEY);
 }
 
-async function startEnrich(summaryId: number): Promise<EnrichResponse> {
+async function startEnrich(
+  summaryId: number,
+  webEnrichmentEnabled: boolean,
+  nkodEnrichmentEnabled: boolean,
+): Promise<EnrichResponse> {
   const res = await fetch(`/v1/enrich/summaries/${summaryId}`, {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      web_enrichment_enabled: webEnrichmentEnabled,
+      nkod_enrichment_enabled: nkodEnrichmentEnabled,
+    }),
   });
   if (!res.ok) {
     const text = await res.text();
@@ -72,6 +81,8 @@ const TERMINAL_STATUSES = ["completed", "failed"];
 
 export function AdminEnrichPage() {
   const [summaryId, setSummaryId] = useState(1);
+  const [webEnrichmentEnabled, setWebEnrichmentEnabled] = useState(true);
+  const [nkodEnrichmentEnabled, setNkodEnrichmentEnabled] = useState(true);
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(loadActiveRun);
 
   const isRunning = activeRun != null;
@@ -105,7 +116,8 @@ export function AdminEnrichPage() {
   }, [activeRun, handleDismiss, statusQuery.error, statusQuery.isError]);
 
   const mutation = useMutation({
-    mutationFn: () => startEnrich(summaryId),
+    mutationFn: () =>
+      startEnrich(summaryId, webEnrichmentEnabled, nkodEnrichmentEnabled),
     onSuccess: (data) => {
       const run: ActiveRun = {
         summary_run_id: data.summary_run_id,
@@ -124,12 +136,12 @@ export function AdminEnrichPage() {
     <div className="mx-auto max-w-2xl space-y-6">
       <h2 className="text-xl font-semibold">Enrich Summary</h2>
       <p className="text-sm text-gray-500">
-        Run web-search enrichment on an existing summary. Enter the summary ID
-        from the database and the system will use Claude to research claims and
-        add web references.
+        Reuse an existing stored summary and run enrichment on top of it. This
+        is useful when the initial summarization is expensive and you only want
+        to retry web or NKOD enrichment.
       </p>
 
-      <div className="flex items-end gap-4">
+      <div className="flex flex-wrap items-end gap-4">
         <label className="flex flex-col gap-1 text-sm font-medium">
           Summary ID
           <input
@@ -142,9 +154,34 @@ export function AdminEnrichPage() {
           />
         </label>
 
+        <label className="flex items-center gap-2 pb-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={webEnrichmentEnabled}
+            onChange={(e) => setWebEnrichmentEnabled(e.target.checked)}
+            disabled={isRunning && !isDone}
+          />
+          Use web enrichment
+        </label>
+
+        <label className="flex items-center gap-2 pb-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={nkodEnrichmentEnabled}
+            onChange={(e) => setNkodEnrichmentEnabled(e.target.checked)}
+            disabled={isRunning && !isDone}
+          />
+          Use NKOD enrichment
+        </label>
+
         <button
+          type="button"
           onClick={() => mutation.mutate()}
-          disabled={mutation.isPending || (isRunning && !isDone)}
+          disabled={
+            mutation.isPending ||
+            (isRunning && !isDone) ||
+            (!webEnrichmentEnabled && !nkodEnrichmentEnabled)
+          }
           className="rounded bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
         >
           {mutation.isPending ? "Starting\u2026" : "Start Enrichment"}
@@ -205,6 +242,7 @@ function RunCard({
         </p>
         {isDone && (
           <button
+            type="button"
             onClick={onDismiss}
             className="text-xs text-gray-500 underline hover:text-gray-700"
           >

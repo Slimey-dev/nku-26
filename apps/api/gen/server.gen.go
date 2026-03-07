@@ -146,8 +146,15 @@ type CreateMemberScrapeResponse struct {
 
 // CreateSummaryRunRequest defines model for CreateSummaryRunRequest.
 type CreateSummaryRunRequest struct {
-	Mode       CreateSummaryRunRequestMode `json:"mode"`
-	TermNumber int                         `json:"term_number"`
+	Mode                 CreateSummaryRunRequestMode `json:"mode"`
+	TermNumber           int                         `json:"term_number"`
+	WebEnrichmentEnabled *bool                       `json:"web_enrichment_enabled,omitempty"`
+}
+
+// CreateEnrichSummaryRequest defines model for CreateEnrichSummaryRequest.
+type CreateEnrichSummaryRequest struct {
+	NkodEnrichmentEnabled *bool `json:"nkod_enrichment_enabled,omitempty"`
+	WebEnrichmentEnabled  *bool `json:"web_enrichment_enabled,omitempty"`
 }
 
 // CreateSummaryRunRequestMode defines model for CreateSummaryRunRequest.Mode.

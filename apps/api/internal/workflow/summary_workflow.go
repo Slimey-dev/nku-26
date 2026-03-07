@@ -26,10 +26,11 @@ const (
 )
 
 type SummaryWorkflowInput struct {
-	TermNumber    int    `json:"term_number"`
-	SessionNumber int    `json:"session_number"`
-	RunID         string `json:"run_id"`
-	Mode          string `json:"mode"` // "full" or "test"
+	TermNumber           int    `json:"term_number"`
+	SessionNumber        int    `json:"session_number"`
+	RunID                string `json:"run_id"`
+	Mode                 string `json:"mode"` // "full" or "test"
+	WebEnrichmentEnabled bool   `json:"web_enrichment_enabled"`
 }
 
 // WorkspaceResult is returned by PrepareWorkspace to the workflow.
@@ -41,8 +42,9 @@ type WorkspaceResult struct {
 
 // RunSummarizerInput is the input for the single summarizer agent activity.
 type RunSummarizerInput struct {
-	WorkspacePath string `json:"workspace_path"`
-	RunID         string `json:"run_id"`
+	WorkspacePath        string `json:"workspace_path"`
+	RunID                string `json:"run_id"`
+	WebEnrichmentEnabled bool   `json:"web_enrichment_enabled"`
 }
 
 // RunSummarizerOutput is the output of the summarizer agent.
@@ -99,8 +101,9 @@ func SummaryWorkflow(ctx workflow.Context, input SummaryWorkflowInput) error {
 
 	var summarizerOut RunSummarizerOutput
 	err = workflow.ExecuteActivity(summarizerCtx, RunSummarizerActivityName, RunSummarizerInput{
-		WorkspacePath: wsResult.WorkspacePath,
-		RunID:         input.RunID,
+		WorkspacePath:        wsResult.WorkspacePath,
+		RunID:                input.RunID,
+		WebEnrichmentEnabled: input.WebEnrichmentEnabled,
 	}).Get(ctx, &summarizerOut)
 	if err != nil {
 		return fmt.Errorf("run summarizer: %w", err)
@@ -181,8 +184,9 @@ func (a *SummaryActivities) RunSummarizer(ctx context.Context, input RunSummariz
 	jobID := fmt.Sprintf("summarize-%s", input.RunID)
 
 	result, err := a.SummarizerRunner.RunWithInput(ctx, jobID, map[string]any{
-		"job_type":  "summarize_session",
-		"workspace": input.WorkspacePath,
+		"job_type":               "summarize_session",
+		"workspace":              input.WorkspacePath,
+		"web_enrichment_enabled": input.WebEnrichmentEnabled,
 	}, func() { activity.RecordHeartbeat(ctx, "running") })
 	if err != nil {
 		return nil, fmt.Errorf("run summarizer agent: %w", err)

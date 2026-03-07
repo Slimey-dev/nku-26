@@ -11,8 +11,12 @@ from summarize import run_summarizer_agent
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="NKU26 Parliamentary Session Summarizer")
-    parser.add_argument("--input", required=True, help="Input directory containing input.json")
+    parser = argparse.ArgumentParser(
+        description="NKU26 Parliamentary Session Summarizer"
+    )
+    parser.add_argument(
+        "--input", required=True, help="Input directory containing input.json"
+    )
     parser.add_argument("--output", required=True, help="Output directory for results")
     args = parser.parse_args()
 
@@ -33,26 +37,52 @@ def main() -> None:
 
     try:
         if job_type == "summarize_session":
-            result = run_summarizer_agent(workspace)
-            # Write summary.md to output (enriched with web context)
+            result = run_summarizer_agent(
+                workspace,
+                web_enrichment_enabled=config.get("web_enrichment_enabled", True),
+            )
+            # Write summary.md to output (enriched with web context and NKOD context)
             (output_dir / "summary.md").write_text(result["summary"], encoding="utf-8")
             # Write briefings.json (Haiku extraction outputs) to output
             _write_json(output_dir / "briefings.json", result["briefings"])
             # Write web_sources.json (web research results) to output
             _write_json(output_dir / "web_sources.json", result.get("web_sources", []))
-            report["model"] = "haiku-4.5+sonnet-4.6+web-enriched"
+            # Write nkod_sources.json (NKOD dataset-backed references) to output
+            _write_json(
+                output_dir / "nkod_sources.json", result.get("nkod_sources", [])
+            )
+            report["model"] = "haiku-4.5+sonnet-4.6+web+nkod-enriched"
         elif job_type == "enrich_summary":
-            from enrich import run_enrichment
+            from enrich import run_enrichment, run_nkod_enrichment
             from agent import create_client
 
             summary_markdown = config.get("summary_markdown", "")
             if not summary_markdown:
                 raise ValueError("summary_markdown is required for enrich_summary")
             client = create_client()
-            enriched_md, web_sources = run_enrichment(client, summary_markdown)
-            (output_dir / "summary.md").write_text(enriched_md, encoding="utf-8")
+            workspace = config.get("workspace", "") or str(Path(args.input))
+            web_enabled = config.get("web_enrichment_enabled", True)
+            nkod_enabled = config.get("nkod_enrichment_enabled", True)
+
+            if web_enabled:
+                enriched_md, web_sources = run_enrichment(client, summary_markdown)
+            else:
+                enriched_md, web_sources = summary_markdown, []
+
+            if nkod_enabled:
+                final_md, nkod_sources = run_nkod_enrichment(
+                    client,
+                    base_summary_md=summary_markdown,
+                    web_enriched_md=enriched_md,
+                    workspace=workspace,
+                )
+            else:
+                final_md, nkod_sources = enriched_md, []
+
+            (output_dir / "summary.md").write_text(final_md, encoding="utf-8")
             _write_json(output_dir / "web_sources.json", web_sources)
-            report["model"] = "sonnet-4.6+haiku-4.5+web-enriched"
+            _write_json(output_dir / "nkod_sources.json", nkod_sources)
+            report["model"] = "sonnet-4.6+haiku-4.5+enriched"
         else:
             report["status"] = "failed"
             report["error"] = f"Unknown job_type: {job_type}"
@@ -68,7 +98,7 @@ def main() -> None:
         sys.exit(1)
 
 
-def _write_json(path: Path, data: dict) -> None:
+def _write_json(path: Path, data: object) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 

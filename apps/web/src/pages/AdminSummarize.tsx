@@ -127,11 +127,16 @@ async function startSummarize(
   sessionNumber: number,
   termNumber: number,
   mode: string,
+  webEnrichmentEnabled: boolean,
 ): Promise<CreateSummaryResponse> {
   const res = await fetch(`/v1/summarize/sessions/${sessionNumber}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ term_number: termNumber, mode }),
+    body: JSON.stringify({
+      term_number: termNumber,
+      mode,
+      web_enrichment_enabled: webEnrichmentEnabled,
+    }),
   });
   if (!res.ok) {
     const text = await res.text();
@@ -156,6 +161,7 @@ export function AdminSummarizePage() {
   const [sessionNumber, setSessionNumber] = useState(1);
   const [termNumber, setTermNumber] = useState(9);
   const [mode, setMode] = useState<"full" | "test">("test");
+  const [webEnrichmentEnabled, setWebEnrichmentEnabled] = useState(true);
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(loadActiveRun);
 
   const isRunning = activeRun != null;
@@ -188,7 +194,13 @@ export function AdminSummarizePage() {
   }, [activeRun, handleDismiss, statusQuery.error, statusQuery.isError]);
 
   const mutation = useMutation({
-    mutationFn: () => startSummarize(sessionNumber, termNumber, mode),
+    mutationFn: () =>
+      startSummarize(
+        sessionNumber,
+        termNumber,
+        mode,
+        webEnrichmentEnabled,
+      ),
     onSuccess: (data) => {
       const run: ActiveRun = {
         summary_run_id: data.summary_run_id,
@@ -271,6 +283,15 @@ export function AdminSummarizePage() {
             </label>
           </div>
         </fieldset>
+        <label className="flex items-center gap-2 pt-6 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={webEnrichmentEnabled}
+            onChange={(e) => setWebEnrichmentEnabled(e.target.checked)}
+            disabled={isRunning && !isDone}
+          />
+          Use web enrichment
+        </label>
       </div>
 
       <button
