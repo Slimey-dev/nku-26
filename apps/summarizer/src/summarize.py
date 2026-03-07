@@ -1,4 +1,4 @@
-"""Two-pass map-reduce summarizer: Haiku extraction + Sonnet synthesis."""
+"""Summarizer pipeline: extraction, synthesis, web enrichment, NKOD enrichment."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from agent import (
     SYNTHESIS_PROMPT,
     create_client,
 )
-from enrich import run_enrichment
+from enrich import run_enrichment, run_nkod_enrichment
 
 logging.basicConfig(
     level=logging.INFO,
@@ -54,7 +54,12 @@ def extract_chunk(client, chunk_path: str) -> str:
     t0 = time.monotonic()
 
     user_msg = f"Chunk soubor: {rel_path}\n\n{content}"
-    log.info("Pass1 | %s | >>> USER (%d chars):\n%s", rel_path, len(user_msg), user_msg[:500] + ("…" if len(user_msg) > 500 else ""))
+    log.info(
+        "Pass1 | %s | >>> USER (%d chars):\n%s",
+        rel_path,
+        len(user_msg),
+        user_msg[:500] + ("…" if len(user_msg) > 500 else ""),
+    )
 
     response = client.messages.create(
         model=EXTRACTION_MODEL,
@@ -72,9 +77,17 @@ def extract_chunk(client, chunk_path: str) -> str:
 
     log.info(
         "Pass1 | %s | in=%d out=%d tokens | %.1fs",
-        rel_path, in_tok, out_tok, dur,
+        rel_path,
+        in_tok,
+        out_tok,
+        dur,
     )
-    log.info("Pass1 | %s | <<< ASSISTANT (%d chars):\n%s", rel_path, len(assistant_text), assistant_text)
+    log.info(
+        "Pass1 | %s | <<< ASSISTANT (%d chars):\n%s",
+        rel_path,
+        len(assistant_text),
+        assistant_text,
+    )
 
     return assistant_text
 
@@ -90,7 +103,11 @@ def synthesize_summary(client, briefings: list[str], session_number: str) -> str
     t0 = time.monotonic()
 
     user_msg = f"Zde jsou výtahy z {len(briefings)} částí jednání schůze č. {session_number}:\n{combined}"
-    log.info("Pass2 | synthesis | >>> USER (%d chars):\n%s", len(user_msg), user_msg[:2000] + ("…" if len(user_msg) > 2000 else ""))
+    log.info(
+        "Pass2 | synthesis | >>> USER (%d chars):\n%s",
+        len(user_msg),
+        user_msg[:2000] + ("…" if len(user_msg) > 2000 else ""),
+    )
 
     response = client.messages.create(
         model=SYNTHESIS_MODEL,
@@ -108,26 +125,34 @@ def synthesize_summary(client, briefings: list[str], session_number: str) -> str
 
     log.info(
         "Pass2 | synthesis | in=%d out=%d tokens | %.1fs",
-        in_tok, out_tok, dur,
+        in_tok,
+        out_tok,
+        dur,
     )
-    log.info("Pass2 | synthesis | <<< ASSISTANT (%d chars):\n%s", len(assistant_text), assistant_text)
+    log.info(
+        "Pass2 | synthesis | <<< ASSISTANT (%d chars):\n%s",
+        len(assistant_text),
+        assistant_text,
+    )
 
     return assistant_text
 
 
 def run_summarizer_agent(workspace: str) -> dict:
-    """Run the three-pass summarizer pipeline.
+    """Run the four-pass summarizer pipeline.
 
     Pass 1: Extract briefings from each chunk (Haiku — cheap, parallel-ready)
     Pass 2: Synthesize all briefings into final summary (Sonnet — quality)
     Pass 3: Web-search enrichment (Sonnet + Haiku sub-agents with web search)
+    Pass 4: NKOD enrichment (Sonnet + Haiku + Python dataset helpers)
 
     Args:
         workspace: Absolute path to workspace directory with chunk files.
 
     Returns:
         Dict with 'summary' (markdown str), 'briefings' (list of dicts),
-        and 'web_sources' (list of dicts with url/title/cited_text).
+        'web_sources' (list of dicts with url/title/cited_text),
+        and 'nkod_sources' (list of dataset-backed references).
     """
     client = create_client()
     t_start = time.monotonic()
@@ -136,8 +161,10 @@ def run_summarizer_agent(workspace: str) -> dict:
     chunk_paths = discover_chunks(workspace)
     session_number = _extract_session_number(workspace, chunk_paths)
     log.info(
-        "Starting two-pass summarizer | session=%s | chunks=%d | workspace=%s",
-        session_number, len(chunk_paths), workspace,
+        "Starting four-pass summarizer | session=%s | chunks=%d | workspace=%s",
+        session_number,
+        len(chunk_paths),
+        workspace,
     )
 
     # Pass 1: Extract briefings
@@ -159,15 +186,32 @@ def run_summarizer_agent(workspace: str) -> dict:
     log.info("=== Pass 3: Web Enrichment ===")
     enriched_md, web_sources = run_enrichment(client, summary_md)
 
-    elapsed = time.monotonic() - t_start
-    log.info(
-        "Pipeline finished | chunks=%d | web_sources=%d | %.0fs elapsed",
-        len(chunk_paths), len(web_sources), elapsed,
+    # Pass 4: NKOD enrichment
+    log.info("=== Pass 4: NKOD Enrichment ===")
+    final_md, nkod_sources = run_nkod_enrichment(
+        client,
+        base_summary_md=summary_md,
+        web_enriched_md=enriched_md,
+        workspace=workspace,
     )
 
-    # Write summary.md to workspace (enriched version)
+    elapsed = time.monotonic() - t_start
+    log.info(
+        "Pipeline finished | chunks=%d | web_sources=%d | nkod_sources=%d | %.0fs elapsed",
+        len(chunk_paths),
+        len(web_sources),
+        len(nkod_sources),
+        elapsed,
+    )
+
+    # Write summary.md to workspace (web + NKOD enriched version)
     summary_path = os.path.join(workspace, "summary.md")
     with open(summary_path, "w", encoding="utf-8") as f:
-        f.write(enriched_md)
+        f.write(final_md)
 
-    return {"summary": enriched_md, "briefings": briefings_data, "web_sources": web_sources}
+    return {
+        "summary": final_md,
+        "briefings": briefings_data,
+        "web_sources": web_sources,
+        "nkod_sources": nkod_sources,
+    }

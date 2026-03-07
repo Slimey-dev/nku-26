@@ -11,8 +11,12 @@ from summarize import run_summarizer_agent
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="NKU26 Parliamentary Session Summarizer")
-    parser.add_argument("--input", required=True, help="Input directory containing input.json")
+    parser = argparse.ArgumentParser(
+        description="NKU26 Parliamentary Session Summarizer"
+    )
+    parser.add_argument(
+        "--input", required=True, help="Input directory containing input.json"
+    )
     parser.add_argument("--output", required=True, help="Output directory for results")
     args = parser.parse_args()
 
@@ -34,13 +38,17 @@ def main() -> None:
     try:
         if job_type == "summarize_session":
             result = run_summarizer_agent(workspace)
-            # Write summary.md to output (enriched with web context)
+            # Write summary.md to output (enriched with web context and NKOD context)
             (output_dir / "summary.md").write_text(result["summary"], encoding="utf-8")
             # Write briefings.json (Haiku extraction outputs) to output
             _write_json(output_dir / "briefings.json", result["briefings"])
             # Write web_sources.json (web research results) to output
             _write_json(output_dir / "web_sources.json", result.get("web_sources", []))
-            report["model"] = "haiku-4.5+sonnet-4.6+web-enriched"
+            # Write nkod_sources.json (NKOD dataset-backed references) to output
+            _write_json(
+                output_dir / "nkod_sources.json", result.get("nkod_sources", [])
+            )
+            report["model"] = "haiku-4.5+sonnet-4.6+web+nkod-enriched"
         elif job_type == "enrich_summary":
             from enrich import run_enrichment
             from agent import create_client
@@ -68,7 +76,7 @@ def main() -> None:
         sys.exit(1)
 
 
-def _write_json(path: Path, data: dict) -> None:
+def _write_json(path: Path, data: object) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
