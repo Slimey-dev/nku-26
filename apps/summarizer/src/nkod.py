@@ -2,13 +2,157 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import urllib.parse
 import urllib.request
 
 log = logging.getLogger("summarizer")
 
 NKOD_SPARQL_ENDPOINT = "https://data.gov.cz/sparql"
-DEFAULT_TIMEOUT_SECONDS = 20
+DEFAULT_TIMEOUT_SECONDS = 40
+GENERIC_TERMS = {
+    "data",
+    "dataset",
+    "ministerstvo",
+    "ministerstva",
+    "ministerstvo financí",
+    "finance",
+    "financí",
+    "čr",
+    "česká",
+    "republika",
+    "stát",
+}
+GENERIC_DATASET_PATTERNS = (
+    "fiskální výhled",
+    "konvergenční program",
+    "makroekonom",
+    "predikce",
+    "výhled",
+)
+SPECIFIC_DATASET_PATTERNS = (
+    "dotac",
+    "rozpoč",
+    "hlasov",
+    "registr",
+    "program",
+    "výdaj",
+    "příjem",
+    "smluv",
+    "veřejn",
+)
+DOMAIN_MISMATCH_PATTERNS = (
+    ("spotřební daň", ("daň", "daně", "spotřební")),
+    ("lih", ("lih", "alkohol")),
+    ("tabák", ("tabák", "cigare", "kouřen")),
+    ("import", ("import", "dovoz")),
+    ("export", ("export", "vývoz")),
+    ("kn ", ("celní", "kn", "kombinovaná nomenklatura")),
+)
+
+
+def _normalize_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value.lower()).strip()
+
+
+def _extract_numeric_terms(text: str) -> list[str]:
+    return re.findall(r"\d+[\d\s.,]*", text)
+
+
+def _candidate_text(candidate: dict) -> str:
+    return _normalize_text(
+        " ".join(
+            [
+                candidate.get("title", ""),
+                candidate.get("description", ""),
+                candidate.get("publisher", ""),
+                " ".join(candidate.get("keywords", [])),
+            ]
+        )
+    )
+
+
+def _relevance_terms(claim_task: dict) -> list[str]:
+    terms: list[str] = []
+    for raw in build_search_terms(claim_task, ""):
+        normalized = _normalize_text(raw)
+        if not normalized or normalized in GENERIC_TERMS:
+            continue
+        if len(normalized) < 4 and not any(ch.isdigit() for ch in normalized):
+            continue
+        if normalized not in terms:
+            terms.append(normalized)
+    claim = claim_task.get("claim", "")
+    if isinstance(claim, str):
+        for numeric in _extract_numeric_terms(claim):
+            normalized = _normalize_text(numeric)
+            if normalized and normalized not in terms:
+                terms.append(normalized)
+    return terms[:12]
+
+
+def _query_terms(claim_task: dict, base_summary_md: str) -> list[str]:
+    del base_summary_md
+
+    terms = [
+        term
+        for term in _relevance_terms(claim_task)
+        if not any(ch.isdigit() for ch in term)
+    ]
+    if terms:
+        return terms[:6]
+
+    fallback = []
+    for term in build_search_terms(claim_task, ""):
+        normalized = _normalize_text(term)
+        if not normalized or normalized in GENERIC_TERMS:
+            continue
+        if any(ch.isdigit() for ch in normalized):
+            continue
+        fallback.append(normalized)
+    return fallback[:6]
+
+
+def _distribution_support_score(candidate: dict) -> float:
+    best = 0.0
+    for distribution in candidate.get("distributions", []):
+        media_type = _normalize_text(distribution.get("media_type", ""))
+        fmt = _normalize_text(distribution.get("format", ""))
+        url = _normalize_text(
+            distribution.get("download_url") or distribution.get("access_url") or ""
+        )
+        score = 0.0
+        if distribution.get("download_url"):
+            score += 0.5
+        if any(
+            token in media_type or token in fmt or token in url
+            for token in ("csv", "json", "jsonl", "xml", "txt", "tsv")
+        ):
+            score += 0.5
+        if distribution.get("byte_size"):
+            score += 0.1
+        best = max(best, score)
+    return best
+
+
+def _generic_dataset_penalty(candidate_text: str) -> float:
+    return sum(1.5 for pattern in GENERIC_DATASET_PATTERNS if pattern in candidate_text)
+
+
+def _specific_dataset_bonus(candidate_text: str) -> float:
+    return sum(
+        0.6 for pattern in SPECIFIC_DATASET_PATTERNS if pattern in candidate_text
+    )
+
+
+def _domain_mismatch_penalty(candidate_text: str, claim_text: str) -> float:
+    penalty = 0.0
+    for pattern, expected_terms in DOMAIN_MISMATCH_PATTERNS:
+        if pattern in candidate_text and not any(
+            term in claim_text for term in expected_terms
+        ):
+            penalty += 1.75
+    return penalty
 
 
 def build_search_terms(claim_task: dict, base_summary_md: str) -> list[str]:
@@ -181,52 +325,73 @@ def group_candidate_bindings(bindings: list[dict]) -> list[dict]:
     return list(grouped.values())
 
 
-def _score_candidate(candidate: dict, search_terms: list[str]) -> float:
-    haystack = " ".join(
-        [
-            candidate.get("title", ""),
-            candidate.get("description", ""),
-            candidate.get("publisher", ""),
-            " ".join(candidate.get("keywords", [])),
-        ]
-    ).lower()
+def _score_candidate(
+    candidate: dict, claim_task: dict, search_terms: list[str]
+) -> float:
+    del search_terms
+    candidate_text = _candidate_text(candidate)
+    title = _normalize_text(candidate.get("title", ""))
+    description = _normalize_text(candidate.get("description", ""))
+    publisher = _normalize_text(candidate.get("publisher", ""))
+    relevance_terms = _relevance_terms(claim_task)
     score = 0.0
-    for term in search_terms:
-        if term.lower() in haystack:
-            score += 1.0
-    for distribution in candidate.get("distributions", []):
-        media_type = (distribution.get("media_type") or "").lower()
-        fmt = (distribution.get("format") or "").lower()
-        if any(
-            token in media_type or token in fmt
-            for token in ("csv", "json", "xml", "text", "tsv")
-        ):
-            score += 0.25
-            break
+
+    for term in relevance_terms:
+        if term in title:
+            score += 3.0
+        elif term in description:
+            score += 1.5
+        elif term in candidate_text:
+            score += 0.75
+
+    claim = _normalize_text(claim_task.get("claim", ""))
+    search_query = _normalize_text(claim_task.get("search_query", ""))
+    for phrase in (claim, search_query):
+        phrase_tokens = [token for token in re.split(r"\W+", phrase) if len(token) >= 5]
+        overlap = sum(1 for token in phrase_tokens if token in title)
+        if overlap >= 2:
+            score += overlap * 0.9
+
+    publisher_tokens = [
+        token for token in re.split(r"\W+", publisher) if len(token) >= 5
+    ]
+    claim_tokens = [token for token in re.split(r"\W+", claim) if len(token) >= 5]
+    if publisher_tokens and any(token in claim_tokens for token in publisher_tokens):
+        score += 0.75
+
+    score += _distribution_support_score(candidate)
+    score += _specific_dataset_bonus(candidate_text)
+    score -= _generic_dataset_penalty(candidate_text)
+    score -= _domain_mismatch_penalty(candidate_text, claim)
+
+    if not candidate.get("distributions"):
+        score -= 2.0
+
     return score
 
 
 def search_nkod_datasets(
     claim_task: dict, base_summary_md: str, limit: int = 12
 ) -> list[dict]:
-    search_terms = build_search_terms(claim_task, base_summary_md)
-    if not search_terms:
+    query_terms = _query_terms(claim_task, base_summary_md)
+    relevance_terms = _relevance_terms(claim_task)
+    if not query_terms:
         return []
 
-    query = build_nkod_query(search_terms, limit)
+    query = build_nkod_query(query_terms, limit)
     response = run_sparql_query(query)
     bindings = response.get("results", {}).get("bindings", [])
     candidates = group_candidate_bindings(bindings)
 
     for candidate in candidates:
         candidate["claim_id"] = claim_task.get("claim_id", "")
-        candidate["score"] = _score_candidate(candidate, search_terms)
+        candidate["score"] = _score_candidate(candidate, claim_task, relevance_terms)
 
     candidates.sort(key=lambda item: item.get("score", 0.0), reverse=True)
     log.info(
         "Pass4b | nkod search | claim=%s | terms=%s | candidates=%d",
         claim_task.get("claim_id", "?"),
-        ", ".join(search_terms),
+        ", ".join(query_terms),
         len(candidates),
     )
     return candidates[:limit]

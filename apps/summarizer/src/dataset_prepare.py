@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 from io import StringIO
 from xml.etree import ElementTree
 
@@ -41,9 +42,53 @@ def _selection_terms(selection: dict) -> list[str]:
     return ordered[:12]
 
 
-def _score_text(text: str, terms: list[str]) -> int:
+def _numeric_terms(selection: dict) -> list[str]:
+    values: list[str] = []
+    for key in ("claim", "search_query"):
+        text = selection.get(key, "")
+        if isinstance(text, str):
+            values.extend(re.findall(r"\d+[\d\s.,]*", text))
+    normalized = []
+    seen = set()
+    for value in values:
+        compact = re.sub(r"\s+", "", value.strip())
+        if compact and compact not in seen:
+            seen.add(compact)
+            normalized.append(compact)
+    return normalized[:8]
+
+
+def _expected_fields(selection: dict) -> list[str]:
+    fields = []
+    for value in selection.get("expected_fields", []) or []:
+        if isinstance(value, str) and value.strip():
+            fields.append(value.strip().lower())
+    return fields[:12]
+
+
+def _score_text(
+    text: str, terms: list[str], numbers: list[str], expected_fields: list[str]
+) -> float:
     lowered = text.lower()
-    return sum(1 for term in terms if term in lowered)
+    compact = re.sub(r"\s+", "", lowered)
+    score = 0.0
+
+    for term in terms:
+        if term in lowered:
+            score += 1.0
+
+    for number in numbers:
+        if number.lower() in compact:
+            score += 3.0
+
+    for field in expected_fields:
+        if field in lowered:
+            score += 1.5
+
+    if sum(1 for term in terms if term in lowered) >= 2:
+        score += 1.0
+
+    return score
 
 
 def _prepared_path(artifact_path: str) -> str:
@@ -53,6 +98,8 @@ def _prepared_path(artifact_path: str) -> str:
 def prepare_csv_artifact(path: str, selection: dict) -> dict:
     rows = []
     terms = _selection_terms(selection)
+    numbers = _numeric_terms(selection)
+    expected_fields = _expected_fields(selection)
     text_data = _read_text_with_fallback(path)
     delimiter = "\t" if path.lower().endswith(".tsv") else ","
     reader = csv.DictReader(StringIO(text_data), delimiter=delimiter)
@@ -60,7 +107,7 @@ def prepare_csv_artifact(path: str, selection: dict) -> dict:
         text = "; ".join(f"{k}={v}" for k, v in row.items())
         rows.append(
             {
-                "score": _score_text(text, terms),
+                "score": _score_text(text, terms, numbers, expected_fields),
                 "record_locator": {"type": "csv_row", "row": idx},
                 "record_text": text[:2000],
             }
@@ -87,6 +134,8 @@ def _iter_json_records(payload):
 
 def prepare_json_artifact(path: str, selection: dict) -> dict:
     terms = _selection_terms(selection)
+    numbers = _numeric_terms(selection)
+    expected_fields = _expected_fields(selection)
     if path.lower().endswith(".jsonl"):
         with open(path, "r", encoding="utf-8") as f:
             payload = [json.loads(line) for line in f if line.strip()][:200]
@@ -99,7 +148,7 @@ def prepare_json_artifact(path: str, selection: dict) -> dict:
         text = json.dumps(item, ensure_ascii=False, sort_keys=True)
         rows.append(
             {
-                "score": _score_text(text, terms),
+                "score": _score_text(text, terms, numbers, expected_fields),
                 "record_locator": {"type": "json_path", "path": locator},
                 "record_text": text[:2000],
             }
@@ -111,6 +160,8 @@ def prepare_json_artifact(path: str, selection: dict) -> dict:
 
 def prepare_xml_artifact(path: str, selection: dict) -> dict:
     terms = _selection_terms(selection)
+    numbers = _numeric_terms(selection)
+    expected_fields = _expected_fields(selection)
     tree = ElementTree.parse(path)
     root = tree.getroot()
 
@@ -119,7 +170,7 @@ def prepare_xml_artifact(path: str, selection: dict) -> dict:
         text = ElementTree.tostring(child, encoding="unicode")
         rows.append(
             {
-                "score": _score_text(text, terms),
+                "score": _score_text(text, terms, numbers, expected_fields),
                 "record_locator": {"type": "xml_item", "index": idx, "tag": child.tag},
                 "record_text": text[:2000],
             }
@@ -131,11 +182,13 @@ def prepare_xml_artifact(path: str, selection: dict) -> dict:
 
 def prepare_text_artifact(path: str, selection: dict) -> dict:
     terms = _selection_terms(selection)
+    numbers = _numeric_terms(selection)
+    expected_fields = _expected_fields(selection)
     rows = []
     for idx, line in enumerate(_read_text_with_fallback(path).splitlines(), 1):
         rows.append(
             {
-                "score": _score_text(line, terms),
+                "score": _score_text(line, terms, numbers, expected_fields),
                 "record_locator": {"type": "text_line", "line": idx},
                 "record_text": line.strip()[:2000],
             }
