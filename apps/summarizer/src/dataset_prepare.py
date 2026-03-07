@@ -4,10 +4,12 @@ import csv
 import json
 import os
 import re
+from collections.abc import Mapping
 from io import StringIO
 from xml.etree import ElementTree
 
-MAX_PREVIEW_RECORDS = 25
+MAX_RECORD_TEXT_LENGTH = 4000
+MAX_PREVIEW_RECORDS = 8
 
 
 def _read_text_with_fallback(path: str) -> str:
@@ -95,8 +97,45 @@ def _prepared_path(artifact_path: str) -> str:
     return os.path.join(os.path.dirname(artifact_path), "prepared.json")
 
 
+def _normalize_field_map(fields: Mapping[str, object]) -> dict[str, str]:
+    normalized: dict[str, str] = {}
+    for key, value in fields.items():
+        key_text = str(key).strip()
+        if not key_text:
+            continue
+        if value is None:
+            value_text = ""
+        elif isinstance(value, str):
+            value_text = value.strip()
+        else:
+            value_text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        normalized[key_text] = value_text[:500]
+    return normalized
+
+
+def _make_record(
+    locator: dict, record_text: str, fields: Mapping[str, object], score: float
+) -> dict:
+    normalized_fields = _normalize_field_map(fields)
+    return {
+        "score": score,
+        "locator": locator,
+        "record_text": record_text[:MAX_RECORD_TEXT_LENGTH],
+        "fields": normalized_fields,
+    }
+
+
+def _finalize_records(path: str, records: list[dict]) -> dict:
+    records.sort(key=lambda item: item["score"], reverse=True)
+    return {
+        "prepared_path": _prepared_path(path),
+        "records": records,
+        "preview": records[:MAX_PREVIEW_RECORDS],
+    }
+
+
 def prepare_csv_artifact(path: str, selection: dict) -> dict:
-    rows = []
+    records = []
     terms = _selection_terms(selection)
     numbers = _numeric_terms(selection)
     expected_fields = _expected_fields(selection)
@@ -104,17 +143,17 @@ def prepare_csv_artifact(path: str, selection: dict) -> dict:
     delimiter = "\t" if path.lower().endswith(".tsv") else ","
     reader = csv.DictReader(StringIO(text_data), delimiter=delimiter)
     for idx, row in enumerate(reader, 1):
-        text = "; ".join(f"{k}={v}" for k, v in row.items())
-        rows.append(
-            {
-                "score": _score_text(text, terms, numbers, expected_fields),
-                "record_locator": {"type": "csv_row", "row": idx},
-                "record_text": text[:2000],
-            }
+        field_map = {str(k): "" if v is None else str(v) for k, v in row.items()}
+        text = "; ".join(f"{k}={v}" for k, v in field_map.items())
+        records.append(
+            _make_record(
+                {"type": "csv_row", "row": idx},
+                text,
+                field_map,
+                _score_text(text, terms, numbers, expected_fields),
+            )
         )
-    rows.sort(key=lambda item: item["score"], reverse=True)
-    preview = rows[:MAX_PREVIEW_RECORDS]
-    return {"prepared_path": _prepared_path(path), "preview": preview}
+    return _finalize_records(path, records)
 
 
 def _iter_json_records(payload):
@@ -138,24 +177,24 @@ def prepare_json_artifact(path: str, selection: dict) -> dict:
     expected_fields = _expected_fields(selection)
     if path.lower().endswith(".jsonl"):
         with open(path, "r", encoding="utf-8") as f:
-            payload = [json.loads(line) for line in f if line.strip()][:200]
+            payload = [json.loads(line) for line in f if line.strip()]
     else:
         with open(path, "r", encoding="utf-8") as f:
             payload = json.load(f)
 
-    rows = []
+    records = []
     for locator, item in _iter_json_records(payload):
         text = json.dumps(item, ensure_ascii=False, sort_keys=True)
-        rows.append(
-            {
-                "score": _score_text(text, terms, numbers, expected_fields),
-                "record_locator": {"type": "json_path", "path": locator},
-                "record_text": text[:2000],
-            }
+        field_map = item if isinstance(item, dict) else {"value": item}
+        records.append(
+            _make_record(
+                {"type": "json_path", "path": locator},
+                text,
+                field_map,
+                _score_text(text, terms, numbers, expected_fields),
+            )
         )
-    rows.sort(key=lambda item: item["score"], reverse=True)
-    preview = rows[:MAX_PREVIEW_RECORDS]
-    return {"prepared_path": _prepared_path(path), "preview": preview}
+    return _finalize_records(path, records)
 
 
 def prepare_xml_artifact(path: str, selection: dict) -> dict:
@@ -165,37 +204,37 @@ def prepare_xml_artifact(path: str, selection: dict) -> dict:
     tree = ElementTree.parse(path)
     root = tree.getroot()
 
-    rows = []
-    for idx, child in enumerate(list(root)[:200], 1):
+    records = []
+    for idx, child in enumerate(list(root), 1):
         text = ElementTree.tostring(child, encoding="unicode")
-        rows.append(
-            {
-                "score": _score_text(text, terms, numbers, expected_fields),
-                "record_locator": {"type": "xml_item", "index": idx, "tag": child.tag},
-                "record_text": text[:2000],
-            }
+        field_map = {grand.tag: (grand.text or "").strip() for grand in list(child)}
+        records.append(
+            _make_record(
+                {"type": "xml_item", "index": idx, "tag": child.tag},
+                text,
+                field_map,
+                _score_text(text, terms, numbers, expected_fields),
+            )
         )
-    rows.sort(key=lambda item: item["score"], reverse=True)
-    preview = rows[:MAX_PREVIEW_RECORDS]
-    return {"prepared_path": _prepared_path(path), "preview": preview}
+    return _finalize_records(path, records)
 
 
 def prepare_text_artifact(path: str, selection: dict) -> dict:
     terms = _selection_terms(selection)
     numbers = _numeric_terms(selection)
     expected_fields = _expected_fields(selection)
-    rows = []
+    records = []
     for idx, line in enumerate(_read_text_with_fallback(path).splitlines(), 1):
-        rows.append(
-            {
-                "score": _score_text(line, terms, numbers, expected_fields),
-                "record_locator": {"type": "text_line", "line": idx},
-                "record_text": line.strip()[:2000],
-            }
+        stripped = line.strip()
+        records.append(
+            _make_record(
+                {"type": "text_line", "line": idx},
+                stripped,
+                {"line": stripped},
+                _score_text(stripped, terms, numbers, expected_fields),
+            )
         )
-    rows.sort(key=lambda item: item["score"], reverse=True)
-    preview = rows[:MAX_PREVIEW_RECORDS]
-    return {"prepared_path": _prepared_path(path), "preview": preview}
+    return _finalize_records(path, records)
 
 
 def prepare_artifact_for_claim(artifact: dict, selection: dict) -> dict | None:
@@ -216,6 +255,7 @@ def prepare_artifact_for_claim(artifact: dict, selection: dict) -> dict | None:
         "claim": selection.get("claim", ""),
         "search_query": selection.get("search_query", ""),
         "keywords": selection.get("keywords", []),
+        "expected_fields": selection.get("expected_fields", []),
         "dataset_iri": artifact.get("dataset_iri", ""),
         "dataset_title": artifact.get("dataset_title", ""),
         "publisher": artifact.get("publisher", ""),
@@ -224,6 +264,7 @@ def prepare_artifact_for_claim(artifact: dict, selection: dict) -> dict | None:
         "media_type": artifact.get("media_type", ""),
         "artifact_path": artifact.get("artifact_path", ""),
         "prepared_path": prepared["prepared_path"],
+        "records": prepared["records"],
         "preview": prepared["preview"],
     }
 

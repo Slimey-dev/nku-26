@@ -16,6 +16,7 @@ import time
 from agent import SYNTHESIS_MODEL, EXTRACTION_MODEL
 from dataset_fetch import choose_distribution, download_distribution
 from dataset_prepare import prepare_artifact_for_claim
+from dataset_search import search_prepared_records
 from nkod import search_nkod_datasets
 
 log = logging.getLogger("summarizer")
@@ -442,9 +443,9 @@ PRAVIDLA:
 """
 
 NKOD_EXTRACTION_PROMPT = """\
-Jsi datový analytik. Dostaneš připravený výřez jedné datové sady a konkrétní tvrzení.
+Jsi datový analytik. Dostaneš metadata a počáteční výřez jedné datové sady a konkrétní tvrzení.
 
-Tvým úkolem je vytěžit pouze to, co jde přímo doložit z dodaných záznamů.
+Tvým úkolem je vytěžit pouze to, co jde přímo doložit z dodaných záznamů nebo z výsledků nástroje `search_dataset`.
 
 Vrať JSON objekt s poli:
 - claim_id
@@ -461,6 +462,8 @@ Vrať JSON objekt s poli:
 
 PRAVIDLA:
 - Nehádej, používej pouze dodané záznamy.
+- Pokud relevantní řádek nebo záznam není v počátečním výřezu zjevný, použij nástroj `search_dataset`.
+- Hledej zejména podle čísel, identifikátorů, názvů polí a klíčových slov z tvrzení.
 - Každé tvrzení musí mít konkrétní locator.
 - Pokud výřez neobsahuje dost důkazů, vrať prázdný evidence_text a supports_claim = false.
 - Piš česky.
@@ -785,6 +788,7 @@ def run_enrichment(client, summary_md: str) -> tuple[str, list[dict]]:
 MIN_NKOD_DATASETS = 4
 MAX_NKOD_DATASETS = 8
 MAX_NKOD_CANDIDATES_PER_TOPIC = 8
+MAX_NKOD_TOOL_USES = 4
 
 
 def identify_nkod_topics(client, base_summary_md: str) -> list[dict]:
@@ -1020,36 +1024,131 @@ def select_nkod_datasets(
     return final[:MAX_NKOD_DATASETS]
 
 
-def _extract_nkod_evidence_from_prepared(client, prepared: dict) -> dict | None:
-    response = client.messages.create(
-        model=EXTRACTION_MODEL,
-        max_tokens=1400,
-        system=NKOD_EXTRACTION_PROMPT,
-        messages=[
+def _slim_prepared_context(prepared: dict) -> dict:
+    return {
+        "claim_id": prepared.get("claim_id", ""),
+        "section": prepared.get("section", ""),
+        "claim": prepared.get("claim", ""),
+        "search_query": prepared.get("search_query", ""),
+        "keywords": prepared.get("keywords", []),
+        "expected_fields": prepared.get("expected_fields", []),
+        "dataset_iri": prepared.get("dataset_iri", ""),
+        "dataset_title": prepared.get("dataset_title", ""),
+        "publisher": prepared.get("publisher", ""),
+        "landing_page": prepared.get("landing_page", ""),
+        "distribution_url": prepared.get("distribution_url", ""),
+        "media_type": prepared.get("media_type", ""),
+        "prepared_path": prepared.get("prepared_path", ""),
+        "record_count": len(prepared.get("records", [])),
+        "preview": prepared.get("preview", []),
+        "fields_hint": sorted(
             {
-                "role": "user",
-                "content": json.dumps(prepared, ensure_ascii=False, indent=2),
+                key
+                for record in prepared.get("records", [])[:25]
+                for key in (record.get("fields", {}) or {}).keys()
             }
-        ],
-    )
-    text = "\n".join(
-        block.text for block in response.content if block.type == "text"
-    ).strip()
-    if not text:
-        return None
-    try:
-        start = text.find("{")
-        end = text.rfind("}")
-        if start == -1 or end == -1 or end <= start:
-            return None
-        payload = json.loads(text[start : end + 1])
-    except json.JSONDecodeError:
-        log.warning("Pass4e | nkod extraction returned non-JSON response")
-        return None
+        )[:30],
+    }
 
-    if not payload.get("evidence_text", "").strip():
-        return None
-    return payload
+
+def _nkod_search_tool() -> dict:
+    return {
+        "name": "search_dataset",
+        "description": "Search a prepared NKOD dataset artifact and return bounded matches with locators.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "prepared_path": {"type": "string"},
+                "query": {"type": "string"},
+                "mode": {
+                    "type": "string",
+                    "enum": ["contains", "regex", "numeric", "field"],
+                },
+                "field_names": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "limit": {"type": "integer"},
+            },
+            "required": ["prepared_path", "query"],
+        },
+    }
+
+
+def _extract_nkod_evidence_from_prepared(client, prepared: dict) -> dict | None:
+    tool = _nkod_search_tool()
+    context = _slim_prepared_context(prepared)
+    messages: list[dict[str, object]] = [
+        {
+            "role": "user",
+            "content": json.dumps(context, ensure_ascii=False, indent=2),
+        }
+    ]
+
+    for _ in range(MAX_NKOD_TOOL_USES + 1):
+        response = client.messages.create(
+            model=EXTRACTION_MODEL,
+            max_tokens=1400,
+            system=NKOD_EXTRACTION_PROMPT,
+            tools=[tool],
+            messages=messages,
+        )
+
+        tool_uses = [block for block in response.content if block.type == "tool_use"]
+        if not tool_uses:
+            text = "\n".join(
+                block.text for block in response.content if block.type == "text"
+            ).strip()
+            if not text:
+                return None
+            try:
+                start = text.find("{")
+                end = text.rfind("}")
+                if start == -1 or end == -1 or end <= start:
+                    return None
+                payload = json.loads(text[start : end + 1])
+            except json.JSONDecodeError:
+                log.warning("Pass4e | nkod extraction returned non-JSON response")
+                return None
+
+            if not payload.get("evidence_text", "").strip():
+                return None
+            return payload
+
+        messages.append({"role": "assistant", "content": response.content})
+
+        tool_results: list[dict[str, object]] = []
+        for tool_use in tool_uses:
+            try:
+                result = search_prepared_records(
+                    prepared_path=tool_use.input.get(
+                        "prepared_path", prepared.get("prepared_path", "")
+                    ),
+                    query=tool_use.input.get("query", ""),
+                    mode=tool_use.input.get("mode", "contains"),
+                    field_names=tool_use.input.get("field_names", []),
+                    limit=tool_use.input.get("limit", 10),
+                )
+            except Exception as exc:
+                result = {
+                    "matches": [],
+                    "truncated": False,
+                    "total_matches": 0,
+                    "error": str(exc),
+                }
+
+            tool_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": tool_use.id,
+                    "content": json.dumps(result, ensure_ascii=False),
+                }
+            )
+
+        messages.append({"role": "user", "content": tool_results})
+
+    log.warning("Pass4e | nkod extraction hit tool-use limit")
+    return None
 
 
 def collect_nkod_evidence(client, workspace: str, selections: list[dict]) -> list[dict]:
@@ -1070,7 +1169,7 @@ def collect_nkod_evidence(client, workspace: str, selections: list[dict]) -> lis
             )
             continue
 
-        if prepared is None or not prepared.get("preview"):
+        if prepared is None or not prepared.get("records"):
             continue
 
         evidence = _extract_nkod_evidence_from_prepared(client, prepared)
