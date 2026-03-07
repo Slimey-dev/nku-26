@@ -96,6 +96,41 @@ func (q *Queries) GetSessionByTermAndNumber(ctx context.Context, arg GetSessionB
 	return i, err
 }
 
+const linkHlidacSpeakerStubToMember = `-- name: LinkHlidacSpeakerStubToMember :exec
+UPDATE hlidac_speaker_stubs
+SET canonical_member_id = $2,
+    last_seen_run_id = $3
+WHERE id = $1
+`
+
+type LinkHlidacSpeakerStubToMemberParams struct {
+	ID                int64  `json:"id"`
+	CanonicalMemberID *int64 `json:"canonical_member_id"`
+	LastSeenRunID     string `json:"last_seen_run_id"`
+}
+
+func (q *Queries) LinkHlidacSpeakerStubToMember(ctx context.Context, arg LinkHlidacSpeakerStubToMemberParams) error {
+	_, err := q.db.Exec(ctx, linkHlidacSpeakerStubToMember, arg.ID, arg.CanonicalMemberID, arg.LastSeenRunID)
+	return err
+}
+
+const linkUtterancesBySpeakerStubToMember = `-- name: LinkUtterancesBySpeakerStubToMember :exec
+UPDATE utterances
+SET member_id = $2
+WHERE speaker_stub_id = $1
+  AND member_id IS NULL
+`
+
+type LinkUtterancesBySpeakerStubToMemberParams struct {
+	SpeakerStubID *int64 `json:"speaker_stub_id"`
+	MemberID      *int64 `json:"member_id"`
+}
+
+func (q *Queries) LinkUtterancesBySpeakerStubToMember(ctx context.Context, arg LinkUtterancesBySpeakerStubToMemberParams) error {
+	_, err := q.db.Exec(ctx, linkUtterancesBySpeakerStubToMember, arg.SpeakerStubID, arg.MemberID)
+	return err
+}
+
 const linkUtterancesToAgendaBySpeechURL = `-- name: LinkUtterancesToAgendaBySpeechURL :exec
 UPDATE utterances
 SET
@@ -152,6 +187,25 @@ func (q *Queries) ListVoteIDsBySession(ctx context.Context, sessionID int64) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const setMemberHlidacOsobaID = `-- name: SetMemberHlidacOsobaID :exec
+UPDATE members
+SET hlidac_osoba_id = $2,
+    last_seen_run_id = $3
+WHERE id = $1
+  AND (hlidac_osoba_id IS NULL OR hlidac_osoba_id = '')
+`
+
+type SetMemberHlidacOsobaIDParams struct {
+	ID            int64   `json:"id"`
+	HlidacOsobaID *string `json:"hlidac_osoba_id"`
+	LastSeenRunID string  `json:"last_seen_run_id"`
+}
+
+func (q *Queries) SetMemberHlidacOsobaID(ctx context.Context, arg SetMemberHlidacOsobaIDParams) error {
+	_, err := q.db.Exec(ctx, setMemberHlidacOsobaID, arg.ID, arg.HlidacOsobaID, arg.LastSeenRunID)
+	return err
 }
 
 const topSpeakersBySession = `-- name: TopSpeakersBySession :many
@@ -314,6 +368,43 @@ func (q *Queries) UpsertDayAgendaRef(ctx context.Context, arg UpsertDayAgendaRef
 	return id, err
 }
 
+const upsertHlidacSpeakerStub = `-- name: UpsertHlidacSpeakerStub :one
+INSERT INTO hlidac_speaker_stubs (
+  hlidac_osoba_id, full_name, political_party, last_seen_run_id
+)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (hlidac_osoba_id)
+DO UPDATE SET
+  full_name = EXCLUDED.full_name,
+  political_party = COALESCE(EXCLUDED.political_party, hlidac_speaker_stubs.political_party),
+  last_seen_run_id = EXCLUDED.last_seen_run_id
+RETURNING id, canonical_member_id
+`
+
+type UpsertHlidacSpeakerStubParams struct {
+	HlidacOsobaID  string  `json:"hlidac_osoba_id"`
+	FullName       string  `json:"full_name"`
+	PoliticalParty *string `json:"political_party"`
+	LastSeenRunID  string  `json:"last_seen_run_id"`
+}
+
+type UpsertHlidacSpeakerStubRow struct {
+	ID                int64  `json:"id"`
+	CanonicalMemberID *int64 `json:"canonical_member_id"`
+}
+
+func (q *Queries) UpsertHlidacSpeakerStub(ctx context.Context, arg UpsertHlidacSpeakerStubParams) (UpsertHlidacSpeakerStubRow, error) {
+	row := q.db.QueryRow(ctx, upsertHlidacSpeakerStub,
+		arg.HlidacOsobaID,
+		arg.FullName,
+		arg.PoliticalParty,
+		arg.LastSeenRunID,
+	)
+	var i UpsertHlidacSpeakerStubRow
+	err := row.Scan(&i.ID, &i.CanonicalMemberID)
+	return i, err
+}
+
 const upsertMember = `-- name: UpsertMember :one
 INSERT INTO members (
   psp_person_id, full_name, titles_prefix, titles_suffix, birth_date, electoral_region, candidate_party, profile_url, hlidac_osoba_id, last_seen_run_id
@@ -328,7 +419,7 @@ DO UPDATE SET
   electoral_region = EXCLUDED.electoral_region,
   candidate_party = EXCLUDED.candidate_party,
   profile_url = EXCLUDED.profile_url,
-  hlidac_osoba_id = EXCLUDED.hlidac_osoba_id,
+  hlidac_osoba_id = COALESCE(EXCLUDED.hlidac_osoba_id, members.hlidac_osoba_id),
   last_seen_run_id = EXCLUDED.last_seen_run_id
 RETURNING id
 `
@@ -395,41 +486,6 @@ func (q *Queries) UpsertMemberAffiliation(ctx context.Context, arg UpsertMemberA
 		arg.ValidFrom,
 		arg.ValidTo,
 		arg.SourceUrl,
-		arg.LastSeenRunID,
-	)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
-}
-
-const upsertMemberByHlidacId = `-- name: UpsertMemberByHlidacId :one
-INSERT INTO members (
-  psp_person_id, full_name, titles_prefix, titles_suffix, birth_date, electoral_region, candidate_party, profile_url, hlidac_osoba_id, last_seen_run_id
-)
-VALUES ($1, $2, NULL, NULL, NULL, NULL, $3, '', $4, $5)
-ON CONFLICT (psp_person_id)
-DO UPDATE SET
-  full_name = EXCLUDED.full_name,
-  candidate_party = EXCLUDED.candidate_party,
-  hlidac_osoba_id = EXCLUDED.hlidac_osoba_id,
-  last_seen_run_id = EXCLUDED.last_seen_run_id
-RETURNING id
-`
-
-type UpsertMemberByHlidacIdParams struct {
-	PspPersonID    int32   `json:"psp_person_id"`
-	FullName       string  `json:"full_name"`
-	CandidateParty *string `json:"candidate_party"`
-	HlidacOsobaID  *string `json:"hlidac_osoba_id"`
-	LastSeenRunID  string  `json:"last_seen_run_id"`
-}
-
-func (q *Queries) UpsertMemberByHlidacId(ctx context.Context, arg UpsertMemberByHlidacIdParams) (int64, error) {
-	row := q.db.QueryRow(ctx, upsertMemberByHlidacId,
-		arg.PspPersonID,
-		arg.FullName,
-		arg.CandidateParty,
-		arg.HlidacOsobaID,
 		arg.LastSeenRunID,
 	)
 	var id int64
@@ -867,13 +923,14 @@ func (q *Queries) UpsertTerm(ctx context.Context, arg UpsertTermParams) (int64, 
 
 const upsertUtterance = `-- name: UpsertUtterance :one
 INSERT INTO utterances (
-  session_day_id, agenda_item_id, member_id, speaker_label_raw, speaker_role_raw, utterance_seq, text_raw, text_clean, source_speech_url, source_anchor, started_at, ended_at, audio_url, video_ref, hlidac_id, political_party, word_count, duration_seconds, last_seen_run_id
+  session_day_id, agenda_item_id, member_id, speaker_stub_id, speaker_label_raw, speaker_role_raw, utterance_seq, text_raw, text_clean, source_speech_url, source_anchor, started_at, ended_at, audio_url, video_ref, hlidac_id, political_party, word_count, duration_seconds, last_seen_run_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (session_day_id, source_speech_url, source_anchor)
 DO UPDATE SET
   agenda_item_id = EXCLUDED.agenda_item_id,
   member_id = EXCLUDED.member_id,
+  speaker_stub_id = EXCLUDED.speaker_stub_id,
   speaker_label_raw = EXCLUDED.speaker_label_raw,
   speaker_role_raw = EXCLUDED.speaker_role_raw,
   utterance_seq = EXCLUDED.utterance_seq,
@@ -895,6 +952,7 @@ type UpsertUtteranceParams struct {
 	SessionDayID    int64              `json:"session_day_id"`
 	AgendaItemID    *int64             `json:"agenda_item_id"`
 	MemberID        *int64             `json:"member_id"`
+	SpeakerStubID   *int64             `json:"speaker_stub_id"`
 	SpeakerLabelRaw *string            `json:"speaker_label_raw"`
 	SpeakerRoleRaw  *string            `json:"speaker_role_raw"`
 	UtteranceSeq    int32              `json:"utterance_seq"`
@@ -918,6 +976,7 @@ func (q *Queries) UpsertUtterance(ctx context.Context, arg UpsertUtteranceParams
 		arg.SessionDayID,
 		arg.AgendaItemID,
 		arg.MemberID,
+		arg.SpeakerStubID,
 		arg.SpeakerLabelRaw,
 		arg.SpeakerRoleRaw,
 		arg.UtteranceSeq,

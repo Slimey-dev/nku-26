@@ -556,12 +556,8 @@ func (h *Handler) GetV1OpenDataPoslanci(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
-	type deputyCandidate struct {
-		partyName string
-		deputy    gen.OpenDataDeputy
-		score     int
-	}
-	bestByPartyAndName := make(map[string]deputyCandidate)
+	parties := make(map[string][]gen.OpenDataDeputy)
+	partyLabels := make(map[string]string)
 	for _, row := range rows {
 		bucket := ensureCollections(row.ID)
 		partyName := canonicalPartyName(strings.TrimSpace(row.PublicPartyName))
@@ -581,34 +577,8 @@ func (h *Handler) GetV1OpenDataPoslanci(w http.ResponseWriter, r *http.Request, 
 			Komise:    sortedKeys(bucket.commissions),
 			Delegace:  sortedKeys(bucket.delegations),
 		}
-		key := partyName + "|" + strings.ToLower(strings.TrimSpace(firstName+" "+surname))
-		score := 0
-		if row.PspPersonID > 0 {
-			score += 10
-		}
-		if deputy.MistoVPsp != "" {
-			score += 5
-		}
-		if deputy.Kraj != nil && strings.TrimSpace(*deputy.Kraj) != "" {
-			score += 2
-		}
-		if len(deputy.Vybory)+len(deputy.Komise)+len(deputy.Delegace) > 0 {
-			score += 3
-		}
-		if row.PspPersonID <= 0 && score == 0 {
-			continue
-		}
-		current, exists := bestByPartyAndName[key]
-		if !exists || score > current.score {
-			bestByPartyAndName[key] = deputyCandidate{partyName: partyName, deputy: deputy, score: score}
-		}
-	}
-
-	parties := make(map[string][]gen.OpenDataDeputy)
-	partyLabels := make(map[string]string)
-	for _, candidate := range bestByPartyAndName {
-		parties[candidate.partyName] = append(parties[candidate.partyName], candidate.deputy)
-		partyLabels[candidate.partyName] = partyAbbreviation(candidate.partyName)
+		parties[partyName] = append(parties[partyName], deputy)
+		partyLabels[partyName] = partyAbbreviation(partyName)
 	}
 
 	partyNames := make([]string, 0, len(parties))

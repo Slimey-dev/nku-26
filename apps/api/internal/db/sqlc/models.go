@@ -52,6 +52,15 @@ type FactCheck struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type HlidacSpeakerStub struct {
+	ID                int64   `json:"id"`
+	HlidacOsobaID     string  `json:"hlidac_osoba_id"`
+	FullName          string  `json:"full_name"`
+	PoliticalParty    *string `json:"political_party"`
+	CanonicalMemberID *int64  `json:"canonical_member_id"`
+	LastSeenRunID     string  `json:"last_seen_run_id"`
+}
+
 type IngestRun struct {
 	ID                  string             `json:"id"`
 	TargetTerm          int32              `json:"target_term"`
@@ -297,6 +306,7 @@ type Utterance struct {
 	PoliticalParty  *string            `json:"political_party"`
 	WordCount       *int32             `json:"word_count"`
 	DurationSeconds *int32             `json:"duration_seconds"`
+	SpeakerStubID   *int64             `json:"speaker_stub_id"`
 }
 
 type Vote struct {

@@ -41,6 +41,29 @@ LEFT JOIN LATERAL (
 WHERE mtd.member_id IS NOT NULL OR msa.member_id IS NOT NULL
 ORDER BY msa.seat_number ASC NULLS LAST, m.full_name ASC;
 
+-- name: ListCanonicalMembersByTerm :many
+SELECT
+  m.id,
+  m.psp_person_id,
+  m.full_name,
+  m.hlidac_osoba_id
+FROM member_term_details mtd
+JOIN members m ON m.id = mtd.member_id
+WHERE mtd.term_number = $1
+  AND m.psp_person_id > 0
+ORDER BY m.full_name ASC;
+
+-- name: ListUnlinkedHlidacSpeakerStubs :many
+SELECT
+  id,
+  hlidac_osoba_id,
+  full_name,
+  political_party,
+  canonical_member_id
+FROM hlidac_speaker_stubs
+WHERE canonical_member_id IS NULL
+ORDER BY full_name ASC;
+
 -- name: ListOpenDataMembersByTerm :many
 SELECT
   m.id,
@@ -52,9 +75,9 @@ SELECT
   COALESCE(mtd.candidate_party, m.candidate_party) AS candidate_party,
   m.profile_url,
   msa.seat_number,
-  COALESCE(club.affiliation_name, speech_party.political_party, COALESCE(mtd.candidate_party, m.candidate_party), '') AS public_party_name
+  COALESCE(club.affiliation_name, COALESCE(mtd.candidate_party, m.candidate_party), '') AS public_party_name
 FROM members m
-LEFT JOIN member_term_details mtd
+JOIN member_term_details mtd
   ON mtd.member_id = m.id AND mtd.term_number = $1
 LEFT JOIN member_seat_assignments msa
   ON msa.member_id = m.id AND msa.term_number = $1
@@ -67,28 +90,7 @@ LEFT JOIN LATERAL (
   ORDER BY a.valid_from DESC NULLS LAST, a.id DESC
   LIMIT 1
 ) club ON TRUE
-LEFT JOIN LATERAL (
-  SELECT u.political_party
-  FROM utterances u
-  JOIN session_days sd ON sd.id = u.session_day_id
-  JOIN sessions s ON s.id = sd.session_id
-  JOIN terms t ON t.id = s.term_id
-  WHERE u.member_id = m.id
-    AND t.term_number = $1
-    AND COALESCE(u.political_party, '') <> ''
-  ORDER BY u.started_at DESC NULLS LAST, u.id DESC
-  LIMIT 1
-) speech_party ON TRUE
-WHERE mtd.member_id IS NOT NULL
-   OR msa.member_id IS NOT NULL
-   OR EXISTS (
-     SELECT 1
-     FROM utterances u
-     JOIN session_days sd ON sd.id = u.session_day_id
-     JOIN sessions s ON s.id = sd.session_id
-     JOIN terms t ON t.id = s.term_id
-     WHERE u.member_id = m.id AND t.term_number = $1
-   )
+WHERE m.psp_person_id > 0
 ORDER BY public_party_name ASC, msa.seat_number ASC NULLS LAST, m.full_name ASC;
 
 -- name: ListCurrentMemberOrganizationMembershipsByTerm :many

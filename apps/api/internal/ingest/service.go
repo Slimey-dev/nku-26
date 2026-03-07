@@ -1659,11 +1659,12 @@ func (s *Service) persistMemberContext(ctx context.Context, runID string, termNu
 			return err
 		}
 	}
-	return nil
+	return s.reconcileSpeakerStubs(ctx, runID, termNumber)
 }
 
 // PersistSpeechBatch persists a batch of Hlídač státu speech records.
-// It derives session_days from speech dates, creates stub members, and upserts utterances.
+// It derives session_days from speech dates, links to canonical members when possible,
+// and otherwise stores Hlídač speaker stubs separately from the canonical members table.
 func (s *Service) PersistSpeechBatch(ctx context.Context, runID string, termID, sessionID int64, speeches []SpeechRecord) error {
 	// Group speeches by date to derive session days.
 	daysByDate := map[string][]SpeechRecord{}
@@ -1700,9 +1701,30 @@ func (s *Service) PersistSpeechBatch(ctx context.Context, runID string, termID, 
 		dayIDByDate[dateStr] = dayID
 	}
 
-	// Create stub members keyed by speaker name (since Hlídač data uses name, not psp_id).
-	// We use a deterministic psp_person_id derived from the OsobaId hash.
-	memberCache := map[string]int64{}
+	run, err := s.queries.GetIngestRunByID(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("load ingest run for speech batch: %w", err)
+	}
+
+	canonicalRows, err := s.queries.ListCanonicalMembersByTerm(ctx, run.TargetTerm)
+	if err != nil {
+		return fmt.Errorf("list canonical members for term: %w", err)
+	}
+	canonicalByHlidacOsobaID := map[string]int64{}
+	canonicalByName := map[string][]int64{}
+	for _, row := range canonicalRows {
+		if row.HlidacOsobaID != nil && strings.TrimSpace(*row.HlidacOsobaID) != "" {
+			canonicalByHlidacOsobaID[strings.TrimSpace(*row.HlidacOsobaID)] = row.ID
+		}
+		nameKey := canonicalSpeakerNameKey(row.FullName)
+		if nameKey == "" {
+			continue
+		}
+		canonicalByName[nameKey] = append(canonicalByName[nameKey], row.ID)
+	}
+
+	resolvedMemberCache := map[string]int64{}
+	stubCache := map[string]dbsqlc.UpsertHlidacSpeakerStubRow{}
 
 	for _, dateStr := range dates {
 		dayID := dayIDByDate[dateStr]
@@ -1714,28 +1736,58 @@ func (s *Service) PersistSpeechBatch(ctx context.Context, runID string, termID, 
 		})
 
 		for _, sp := range spForDay {
-			// Upsert member stub.
 			var memberID *int64
+			var speakerStubID *int64
 			if sp.OsobaId != "" {
-				if mid, ok := memberCache[sp.OsobaId]; ok {
+				if mid, ok := resolvedMemberCache[sp.OsobaId]; ok {
 					memberID = &mid
 				} else {
-					// Use a deterministic pseudo-psp-id from the OsobaId hash.
-					pspID := hlidacOsobaIdToPspId(sp.OsobaId)
-					party := strPtr(sp.PolitickaStrana)
-					osobaID := strPtr(sp.OsobaId)
-					mid, err := s.queries.UpsertMemberByHlidacId(ctx, dbsqlc.UpsertMemberByHlidacIdParams{
-						PspPersonID:    pspID,
-						FullName:       sp.CeleJmeno,
-						CandidateParty: party,
-						HlidacOsobaID:  osobaID,
-						LastSeenRunID:  runID,
-					})
-					if err != nil {
-						return fmt.Errorf("upsert member %s: %w", sp.OsobaId, err)
+					stubRow, ok := stubCache[sp.OsobaId]
+					if !ok {
+						stubRow, err = s.queries.UpsertHlidacSpeakerStub(ctx, dbsqlc.UpsertHlidacSpeakerStubParams{
+							HlidacOsobaID:  sp.OsobaId,
+							FullName:       sp.CeleJmeno,
+							PoliticalParty: strPtr(sp.PolitickaStrana),
+							LastSeenRunID:  runID,
+						})
+						if err != nil {
+							return fmt.Errorf("upsert speaker stub %s: %w", sp.OsobaId, err)
+						}
+						stubCache[sp.OsobaId] = stubRow
 					}
-					memberCache[sp.OsobaId] = mid
-					memberID = &mid
+					speakerStubID = &stubRow.ID
+
+					resolvedID := int64(0)
+					if stubRow.CanonicalMemberID != nil {
+						resolvedID = *stubRow.CanonicalMemberID
+					} else if existingID, ok := canonicalByHlidacOsobaID[sp.OsobaId]; ok {
+						resolvedID = existingID
+					} else if ids := canonicalByName[canonicalSpeakerNameKey(sp.CeleJmeno)]; len(ids) == 1 {
+						resolvedID = ids[0]
+					}
+
+					if resolvedID != 0 {
+						resolvedIDCopy := resolvedID
+						if err := s.queries.LinkHlidacSpeakerStubToMember(ctx, dbsqlc.LinkHlidacSpeakerStubToMemberParams{
+							ID:                stubRow.ID,
+							CanonicalMemberID: &resolvedIDCopy,
+							LastSeenRunID:     runID,
+						}); err != nil {
+							return fmt.Errorf("link speaker stub to member %s: %w", sp.OsobaId, err)
+						}
+						if err := s.queries.SetMemberHlidacOsobaID(ctx, dbsqlc.SetMemberHlidacOsobaIDParams{
+							ID:            resolvedID,
+							HlidacOsobaID: strPtr(sp.OsobaId),
+							LastSeenRunID: runID,
+						}); err != nil {
+							return fmt.Errorf("set member hlidac osoba id %s: %w", sp.OsobaId, err)
+						}
+						canonicalByHlidacOsobaID[sp.OsobaId] = resolvedID
+						resolvedMemberCache[sp.OsobaId] = resolvedID
+						memberID = &resolvedIDCopy
+						stubRow.CanonicalMemberID = &resolvedIDCopy
+						stubCache[sp.OsobaId] = stubRow
+					}
 				}
 			}
 
@@ -1756,6 +1808,7 @@ func (s *Service) PersistSpeechBatch(ctx context.Context, runID string, termID, 
 				SessionDayID:    dayID,
 				AgendaItemID:    nil,
 				MemberID:        memberID,
+				SpeakerStubID:   speakerStubID,
 				SpeakerLabelRaw: speakerLabel,
 				SpeakerRoleRaw:  speakerRole,
 				UtteranceSeq:    int32(sp.Poradi),
@@ -1781,6 +1834,58 @@ func (s *Service) PersistSpeechBatch(ctx context.Context, runID string, termID, 
 	return nil
 }
 
+func (s *Service) reconcileSpeakerStubs(ctx context.Context, runID string, termNumber int32) error {
+	canonicalRows, err := s.queries.ListCanonicalMembersByTerm(ctx, termNumber)
+	if err != nil {
+		return fmt.Errorf("list canonical members for reconciliation: %w", err)
+	}
+	stubs, err := s.queries.ListUnlinkedHlidacSpeakerStubs(ctx)
+	if err != nil {
+		return fmt.Errorf("list unlinked speaker stubs: %w", err)
+	}
+
+	canonicalByName := map[string][]dbsqlc.ListCanonicalMembersByTermRow{}
+	for _, row := range canonicalRows {
+		key := canonicalSpeakerNameKey(row.FullName)
+		if key == "" {
+			continue
+		}
+		canonicalByName[key] = append(canonicalByName[key], row)
+	}
+
+	for _, stub := range stubs {
+		matches := canonicalByName[canonicalSpeakerNameKey(stub.FullName)]
+		if len(matches) != 1 {
+			continue
+		}
+		member := matches[0]
+		memberID := member.ID
+		stubID := stub.ID
+		if err := s.queries.LinkHlidacSpeakerStubToMember(ctx, dbsqlc.LinkHlidacSpeakerStubToMemberParams{
+			ID:                stub.ID,
+			CanonicalMemberID: &memberID,
+			LastSeenRunID:     runID,
+		}); err != nil {
+			return fmt.Errorf("link speaker stub %d: %w", stub.ID, err)
+		}
+		if err := s.queries.LinkUtterancesBySpeakerStubToMember(ctx, dbsqlc.LinkUtterancesBySpeakerStubToMemberParams{
+			SpeakerStubID: &stubID,
+			MemberID:      &memberID,
+		}); err != nil {
+			return fmt.Errorf("link utterances for speaker stub %d: %w", stub.ID, err)
+		}
+		if err := s.queries.SetMemberHlidacOsobaID(ctx, dbsqlc.SetMemberHlidacOsobaIDParams{
+			ID:            member.ID,
+			HlidacOsobaID: &stub.HlidacOsobaID,
+			LastSeenRunID: runID,
+		}); err != nil {
+			return fmt.Errorf("set member hlidac osoba id for stub %d: %w", stub.ID, err)
+		}
+	}
+
+	return nil
+}
+
 // SpeechRecord is the ingest-layer representation of a Hlídač státu speech record.
 type SpeechRecord struct {
 	HlidacId        string `json:"hlidac_id"`
@@ -1797,20 +1902,8 @@ type SpeechRecord struct {
 	URL             string `json:"url"`
 }
 
-// hlidacOsobaIdToPspId generates a deterministic pseudo-psp-person-id from a Hlídač OsobaId string.
-// This uses a simple hash to create a negative int32, leaving positive space for real PSP IDs.
-func hlidacOsobaIdToPspId(osobaId string) int32 {
-	h := int32(0)
-	for _, c := range osobaId {
-		h = h*31 + int32(c)
-	}
-	if h > 0 {
-		h = -h
-	}
-	if h == 0 {
-		h = -1
-	}
-	return h
+func canonicalSpeakerNameKey(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(name)), " "))
 }
 
 func isIgnorableSpeechText(text string) bool {
