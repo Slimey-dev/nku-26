@@ -3,9 +3,9 @@
 @tailwind utilities;
 
 :root {
-  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
-  color: #1f2937;
-  background: #f5f5f5;
+  font-family: Inter, "IBM Plex Sans", "Segoe UI", sans-serif;
+  color: #2C2A29;
+  scroll-behavior: smooth;
 }
 
 body {
@@ -13,17 +13,80 @@ body {
   min-height: 100vh;
 }
 
-/* ── summary details/summary cards ── */
-details > *:not(summary) {
-  padding-left: 1.5rem;
-  padding-right: 1.5rem;
+.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 {
+  font-family: 'Playfair Display', serif;
+  font-weight: 700;
+  color: #2C2A29;
+  margin-top: 2rem;
+  margin-bottom: 1rem;
 }
-details > *:last-child {
+
+.markdown-body h1 { font-size: 2.25rem; }
+.markdown-body h2 { font-size: 1.875rem; border-bottom: 1px solid #EACFBA; padding-bottom: 0.5rem; }
+.markdown-body h3 { font-size: 1.5rem; color: #3A5A40; }
+.markdown-body p { margin-bottom: 1.25rem; line-height: 1.75; }
+.markdown-body ul { list-style-type: disc; padding-left: 1.5rem; margin-bottom: 1.25rem; }
+.markdown-body ol { list-style-type: decimal; padding-left: 1.5rem; margin-bottom: 1.25rem; }
+.markdown-body li { margin-bottom: 0.5rem; }
+.markdown-body strong { font-weight: 600; }
+.markdown-body a { color: #3A5A40; text-decoration: underline; text-decoration-color: rgba(58, 90, 64, 0.3); text-underline-offset: 4px; }
+.markdown-body a:hover { color: #28402D; text-decoration-color: #3A5A40; }
+
+/* ── summary details/summary cards ── */
+.markdown-body details {
+  transition: all 0.3s ease;
+}
+
+.markdown-body details > summary {
+  list-style: none; /* remove standard arrow */
+}
+.markdown-body details > summary::-webkit-details-marker {
+  display: none; /* remove standard arrow for webkit */
+}
+
+/* Slide down animation for children inside details */
+.markdown-body details[open] > *:not(summary) {
+  animation: detailsFadeInUp 0.35s ease-out forwards;
+}
+
+@keyframes detailsFadeInUp {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.markdown-body details > *:not(summary) {
+  padding-left: 1.25rem;
+  padding-right: 1.25rem;
+}
+
+.markdown-body details > *:last-child {
   padding-bottom: 1.25rem;
 }
-details[open] > summary {
-  border-bottom: 1px solid #e5e7eb;
-  margin-bottom: 0.5rem;
+
+/* Nested dropdown overrides: make them look lighter */
+.markdown-body details details {
+  margin: 0.75rem 0 0.75rem 1.25rem;
+  border-left: 2px solid #5B7A61;
+  border-right: none;
+  border-top: none;
+  border-bottom: none;
+  border-radius: 0;
+  background: transparent !important;
+}
+
+.markdown-body details details[open] {
+  background: transparent;
+}
+
+.markdown-body details details > summary {
+  padding: 0.5rem 1rem;
+  font-size: 1rem;
 }
 
 /* ── seat page layout ── */
@@ -129,66 +192,18 @@ details[open] > summary {
   width: 58px;
 }
 
-.psp-seat-section-0 {
-  top: 0;
-  left: 271px;
-  width: 18px;
-}
-
-.psp-seat-section-1 {
-  top: 0;
-  left: 442px;
-}
-
-.psp-seat-section-2 {
-  top: 88px;
-  left: 442px;
-}
-
-.psp-seat-section-3 {
-  top: 156px;
-  left: 442px;
-}
-
-.psp-seat-section-4 {
-  top: 228px;
-  left: 442px;
-}
-
-.psp-seat-section-5 {
-  top: 168px;
-  left: 331px;
-}
-
-.psp-seat-section-6 {
-  top: 168px;
-  left: 251px;
-}
-
-.psp-seat-section-7 {
-  top: 168px;
-  left: 151px;
-}
-
-.psp-seat-section-8 {
-  top: 228px;
-  left: 0;
-}
-
-.psp-seat-section-9 {
-  top: 156px;
-  left: 0;
-}
-
-.psp-seat-section-10 {
-  top: 88px;
-  left: 0;
-}
-
-.psp-seat-section-11 {
-  top: 0;
-  left: 0;
-}
+.psp-seat-section-0 { top: 0; left: 271px; width: 18px; }
+.psp-seat-section-1 { top: 0; left: 442px; }
+.psp-seat-section-2 { top: 88px; left: 442px; }
+.psp-seat-section-3 { top: 156px; left: 442px; }
+.psp-seat-section-4 { top: 228px; left: 442px; }
+.psp-seat-section-5 { top: 168px; left: 331px; }
+.psp-seat-section-6 { top: 168px; left: 251px; }
+.psp-seat-section-7 { top: 168px; left: 151px; }
+.psp-seat-section-8 { top: 228px; left: 0; }
+.psp-seat-section-9 { top: 156px; left: 0; }
+.psp-seat-section-10 { top: 88px; left: 0; }
+.psp-seat-section-11 { top: 0; left: 0; }
 
 /* ── seat button ── */
 .psp-seat-button {
