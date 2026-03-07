@@ -91,7 +91,8 @@ Klíčové body návrhu.
 ## PRAVIDLA
 - Slučuj informace o stejných bodech z různých briefings do jedné sekce.
 - Reference [U{id}] zachovej — musí být dohledatelné, kdo co řekl.
-- Detaily a reakce skryj do <details> bloků.
+- Detaily a reakce skryj do <details> bloků. Můžeš vnořovat <details> do sebe \
+  pro lepší organizaci (např. podtémata uvnitř tématu).
 - Neutrálnost — nehodnoť postoje poslanců.
 - Piš výhradně česky.
 - Vrať POUZE markdown text souhrnu, nic jiného.

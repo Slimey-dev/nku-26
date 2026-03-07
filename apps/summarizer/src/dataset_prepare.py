@@ -175,12 +175,11 @@ def prepare_json_artifact(path: str, selection: dict) -> dict:
     terms = _selection_terms(selection)
     numbers = _numeric_terms(selection)
     expected_fields = _expected_fields(selection)
+    text_data = _read_text_with_fallback(path)
     if path.lower().endswith(".jsonl"):
-        with open(path, "r", encoding="utf-8") as f:
-            payload = [json.loads(line) for line in f if line.strip()]
+        payload = [json.loads(line) for line in text_data.splitlines() if line.strip()]
     else:
-        with open(path, "r", encoding="utf-8") as f:
-            payload = json.load(f)
+        payload = json.loads(text_data)
 
     records = []
     for locator, item in _iter_json_records(payload):

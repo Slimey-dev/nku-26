@@ -48,7 +48,7 @@ func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string
 				script = "/app/src/fact_check.py"
 			case "dataset_lookup":
 				script = "/app/src/dataset_lookup.py"
-			case "summarize_session", "enrich_summary":
+			case "summarize_session", "web_enrich", "nkod_enrich":
 				script = "/app/src/cli.py"
 			}
 		}
@@ -102,13 +102,12 @@ func (r Runner) RunWithInput(ctx context.Context, jobID string, input map[string
 
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	var processErr error
 outer:
 	for {
 		select {
 		case err := <-waitCh:
-			if err != nil {
-				return Result{Status: "failed", Error: err.Error(), OutDir: outDir}, nil
-			}
+			processErr = err
 			break outer
 		case <-ticker.C:
 			if heartbeat != nil {
@@ -119,15 +118,23 @@ outer:
 		}
 	}
 
+	// Always try to read report.json for a detailed error, even on non-zero exit
 	reportPath := filepath.Join(outDir, "report.json")
-	b, err := os.ReadFile(reportPath)
-	if err != nil {
-		return Result{Status: "failed", Error: "report.json missing", OutDir: outDir}, nil
+	b, readErr := os.ReadFile(reportPath)
+	if readErr == nil {
+		var payload map[string]any
+		if json.Unmarshal(b, &payload) == nil {
+			if errMsg, _ := payload["error"].(string); errMsg != "" {
+				return Result{Status: "failed", Error: errMsg, OutDir: outDir}, nil
+			}
+			if processErr == nil {
+				return Result{Status: "completed", ResultPath: reportPath, OutDir: outDir}, nil
+			}
+		}
 	}
 
-	var payload map[string]any
-	if err := json.Unmarshal(b, &payload); err != nil {
-		return Result{Status: "failed", Error: "invalid report.json", OutDir: outDir}, nil
+	if processErr != nil {
+		return Result{Status: "failed", Error: processErr.Error(), OutDir: outDir}, nil
 	}
 
 	return Result{Status: "completed", ResultPath: reportPath, OutDir: outDir}, nil

@@ -30,7 +30,8 @@ interface ActiveRun {
 
 const STAGES = [
   { key: "fetch_summary", label: "Fetch Summary" },
-  { key: "enrich", label: "Web Enrichment" },
+  { key: "web_enrich", label: "Web Enrichment" },
+  { key: "nkod_enrich", label: "NKOD Enrichment" },
   { key: "persist", label: "Persist Results" },
 ] as const;
 
