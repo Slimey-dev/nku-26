@@ -90,6 +90,10 @@ func (h *Handler) GetReadyz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, code, gen.ReadyResponse{Status: status, Checks: checks})
 }
 
+func (h *Handler) GetV1Config(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, gen.ApiConfigResponse{ReadOnly: h.cfg.ReadOnly})
+}
+
 // --- Sessions ---
 
 func (h *Handler) GetV1Sessions(w http.ResponseWriter, r *http.Request, params gen.GetV1SessionsParams) {
@@ -891,6 +895,10 @@ func (h *Handler) GetV1MembersMemberId(w http.ResponseWriter, r *http.Request, m
 }
 
 func (h *Handler) PostV1MembersScrape(w http.ResponseWriter, r *http.Request) {
+	if !h.requireWritable(w) {
+		return
+	}
+
 	var req gen.CreateMemberScrapeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -985,6 +993,10 @@ func (h *Handler) GetV1SessionsSessionNumberFactChecks(w http.ResponseWriter, r 
 }
 
 func (h *Handler) PostV1FactCheck(w http.ResponseWriter, r *http.Request) {
+	if !h.requireWritable(w) {
+		return
+	}
+
 	var req gen.CreateFactCheckRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -1027,6 +1039,10 @@ func (h *Handler) PostV1FactCheck(w http.ResponseWriter, r *http.Request) {
 // --- Ingest ---
 
 func (h *Handler) PostV1IngestAll(w http.ResponseWriter, r *http.Request) {
+	if !h.requireWritable(w) {
+		return
+	}
+
 	var req gen.CreateIngestRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -1154,6 +1170,10 @@ func (h *Handler) PostV1IngestAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) PostV1IngestSessionsSessionNumber(w http.ResponseWriter, r *http.Request, sessionNumber int) {
+	if !h.requireWritable(w) {
+		return
+	}
+
 	var req gen.CreateIngestRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -1242,22 +1262,28 @@ func (h *Handler) GetV1IngestRunsIngestRunId(w http.ResponseWriter, r *http.Requ
 			switch desc.WorkflowExecutionInfo.Status {
 			case enumspb.WORKFLOW_EXECUTION_STATUS_TERMINATED:
 				resp.Status = "terminated"
-				_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
-					ID:    run.ID,
-					Error: ptrOrNil("workflow terminated externally"),
-				})
+				if !h.cfg.ReadOnly {
+					_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
+						ID:    run.ID,
+						Error: ptrOrNil("workflow terminated externally"),
+					})
+				}
 			case enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED:
 				resp.Status = "terminated"
-				_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
-					ID:    run.ID,
-					Error: ptrOrNil("workflow cancelled"),
-				})
+				if !h.cfg.ReadOnly {
+					_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
+						ID:    run.ID,
+						Error: ptrOrNil("workflow cancelled"),
+					})
+				}
 			case enumspb.WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
 				resp.Status = "failed"
-				_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
-					ID:    run.ID,
-					Error: ptrOrNil("workflow timed out"),
-				})
+				if !h.cfg.ReadOnly {
+					_ = h.queries.MarkIngestRunFailed(r.Context(), dbsqlc.MarkIngestRunFailedParams{
+						ID:    run.ID,
+						Error: ptrOrNil("workflow timed out"),
+					})
+				}
 			}
 		}
 	}
@@ -1278,6 +1304,10 @@ func (h *Handler) GetV1IngestRunsIngestRunId(w http.ResponseWriter, r *http.Requ
 // --- Summarize ---
 
 func (h *Handler) PostV1SummarizeSessionsSessionNumber(w http.ResponseWriter, r *http.Request, sessionNumber int) {
+	if !h.requireWritable(w) {
+		return
+	}
+
 	var req gen.CreateSummaryRunRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -1380,16 +1410,20 @@ func (h *Handler) GetV1SummarizeRunsSummaryRunId(w http.ResponseWriter, r *http.
 			case enumspb.WORKFLOW_EXECUTION_STATUS_TERMINATED,
 				enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED:
 				resp.Status = "failed"
-				_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{
-					ID:    run.ID,
-					Error: ptrOrNil("workflow terminated externally"),
-				})
+				if !h.cfg.ReadOnly {
+					_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{
+						ID:    run.ID,
+						Error: ptrOrNil("workflow terminated externally"),
+					})
+				}
 			case enumspb.WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
 				resp.Status = "failed"
-				_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{
-					ID:    run.ID,
-					Error: ptrOrNil("workflow timed out"),
-				})
+				if !h.cfg.ReadOnly {
+					_ = h.queries.MarkSummaryRunFailed(r.Context(), dbsqlc.MarkSummaryRunFailedParams{
+						ID:    run.ID,
+						Error: ptrOrNil("workflow timed out"),
+					})
+				}
 			}
 		}
 	}
@@ -1400,6 +1434,10 @@ func (h *Handler) GetV1SummarizeRunsSummaryRunId(w http.ResponseWriter, r *http.
 // --- Enrich Summary ---
 
 func (h *Handler) PostV1EnrichSummariesSummaryId(w http.ResponseWriter, r *http.Request, summaryId int64) {
+	if !h.requireWritable(w) {
+		return
+	}
+
 	var req gen.CreateEnrichSummaryRequest
 	if r.ContentLength > 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -1465,6 +1503,15 @@ func (h *Handler) PostV1EnrichSummariesSummaryId(w http.ResponseWriter, r *http.
 // --- Helpers ---
 
 const defaultTerm int32 = 10
+
+func (h *Handler) requireWritable(w http.ResponseWriter) bool {
+	if !h.cfg.ReadOnly {
+		return true
+	}
+
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": "api is running in read-only mode"})
+	return false
+}
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")

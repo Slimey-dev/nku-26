@@ -1,6 +1,9 @@
 import { Link } from "@tanstack/react-router";
+import { useApiConfig } from "../../lib/apiConfig";
 
 export function Footer() {
+  const { data: apiConfig } = useApiConfig();
+
   return (
     <footer className="mt-12 border-t border-skin-dark bg-skin-light py-10">
       <div className="container mx-auto flex flex-col items-center justify-between gap-6 px-4 md:flex-row md:px-6">
@@ -16,12 +19,14 @@ export function Footer() {
         </div>
         <div className="flex flex-col items-center gap-4 md:items-end">
           <div className="flex gap-4">
-            <Link
-              to="/admin"
-              className="text-xs text-text-muted hover:text-accent"
-            >
-              Administrace
-            </Link>
+            {apiConfig?.read_only === false && (
+              <Link
+                to="/admin"
+                className="text-xs text-text-muted hover:text-accent"
+              >
+                Administrace
+              </Link>
+            )}
             <a
               href="https://github.com/Slimey-dev/nku-26"
               target="_blank"
