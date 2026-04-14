@@ -111,7 +111,7 @@ services:
     environment:
       - API_URL=http://api:8080
     ports:
-      - "5173:5173"
+      - "5173:80"
 
 volumes:
   postgres_data:
